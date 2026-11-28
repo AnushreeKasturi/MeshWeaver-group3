@@ -1,8 +1,8 @@
-
-"""Remote procedure calls for the MeshWeaver DHT."""
+"""DHT RPC request helpers."""
 
 from ..protocol import (
     MessageType,
+    Ping,
     FindNode,
     FindNodeReply,
     FindValue,
@@ -13,9 +13,38 @@ from ..protocol import (
 )
 
 
-async def request_find_node(dht, peer_id: int, target_id: int):
-    """Request the closest peers to a target node ID."""
+async def request_ping(dht, peer_id):
+    """Check whether a peer responds to PING."""
 
+    address = dht.peer_addresses.get(peer_id)
+
+    if address is None:
+        return False
+
+    try:
+        response = await dht.node.request(
+            address,
+            MessageType.PING,
+            Ping(port=dht.node.config.port),
+            timeout=dht.node.config.rpc_timeout,
+        )
+
+        # PONG uses the Ping payload in the shared protocol.
+        return (
+            response.type == MessageType.PONG
+            and isinstance(response.parsed(), Ping)
+        )
+
+    except Exception as error:
+        dht.log.debug(
+            "Peer %s did not respond to PING: %s",
+            peer_id,
+            error,
+        )
+        return False
+
+
+async def request_find_node(dht, peer_id, target_id):
     address = dht.peer_addresses.get(peer_id)
 
     if address is None:
@@ -36,9 +65,7 @@ async def request_find_node(dht, peer_id: int, target_id: int):
     return result.peer_infos()
 
 
-async def request_store(dht, peer_id: int, key: str, value):
-    """Store a key-value pair on a remote peer."""
-
+async def request_store(dht, peer_id, key, value):
     address = dht.peer_addresses.get(peer_id)
 
     if address is None:
@@ -56,9 +83,7 @@ async def request_store(dht, peer_id: int, key: str, value):
     return isinstance(result, StoreReply) and result.ok
 
 
-async def request_find_value(dht, peer_id: int, key: str):
-    """Request a value from a remote peer."""
-
+async def request_find_value(dht, peer_id, key):
     address = dht.peer_addresses.get(peer_id)
 
     if address is None:
