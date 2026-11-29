@@ -102,6 +102,10 @@ async def wait_for_peers(dhts, expected_count, timeout=5.0):
     )
 
 
+# ---------------------------------------------------------
+# BOOTSTRAP TESTS
+# ---------------------------------------------------------
+
 def test_bootstrap_connects_to_seed(monkeypatch):
     dht = make_dht()
 
@@ -157,23 +161,19 @@ def test_bootstrap_uses_configured_seed():
     ]
 
 
-def test_refresh_loop_uses_configured_interval(monkeypatch):
-    dht = make_dht()
+# ---------------------------------------------------------
+# WEEK 3: REFRESH LOOP TESTS
+# ---------------------------------------------------------
 
+def test_refresh_loop_uses_configured_interval(monkeypatch):
+    """Refresh loop must use the configured refresh interval."""
+
+    dht = make_dht()
     calls = []
 
-    async def fake_lookup(dht_instance, target_id):
-        calls.append(target_id)
-        raise asyncio.CancelledError
-
     async def fake_sleep(interval):
-        assert interval == 2.0
-
-    monkeypatch.setattr(
-        bootstrap_module,
-        "iterative_find_node",
-        fake_lookup,
-    )
+        calls.append(interval)
+        raise asyncio.CancelledError
 
     monkeypatch.setattr(
         bootstrap_module.asyncio,
@@ -186,8 +186,158 @@ def test_refresh_loop_uses_configured_interval(monkeypatch):
     except asyncio.CancelledError:
         pass
 
-    assert calls == [100]
+    assert calls == [2.0]
 
+
+def test_dead_peer_removed_after_three_failed_pings(monkeypatch):
+    """A peer should be removed after three consecutive ping failures."""
+
+    dht = make_dht()
+    dht.node.config.seeds = []
+
+    peer_id = 200
+    dht.peer_addresses[peer_id] = ("127.0.0.1", 9001)
+    dht.routing_table.add_peer(peer_id)
+
+    async def fake_request_ping(dht_instance, target_peer):
+        return False
+
+    monkeypatch.setattr(
+        bootstrap_module,
+        "request_ping",
+        fake_request_ping,
+    )
+
+    sleep_calls = 0
+
+    async def fake_sleep(interval):
+        nonlocal sleep_calls
+
+        assert interval == 2.0
+        sleep_calls += 1
+
+        if sleep_calls > 3:
+            raise asyncio.CancelledError
+
+    monkeypatch.setattr(
+        bootstrap_module.asyncio,
+        "sleep",
+        fake_sleep,
+    )
+
+    try:
+        asyncio.run(bootstrap_module.refresh_loop(dht))
+    except asyncio.CancelledError:
+        pass
+
+    assert peer_id not in dht.routing_table.get_all_peers()
+    assert peer_id not in dht.peer_addresses
+
+
+def test_peer_failure_counter_resets_after_success(monkeypatch):
+    """A successful ping should reset the peer's failure counter."""
+
+    dht = make_dht()
+    dht.node.config.seeds = []
+
+    peer_id = 200
+    dht.peer_addresses[peer_id] = ("127.0.0.1", 9001)
+    dht.routing_table.add_peer(peer_id)
+
+    ping_results = iter([
+        False,
+        True,
+        False,
+        False,
+    ])
+
+    async def fake_request_ping(dht_instance, target_peer):
+        return next(ping_results)
+
+    monkeypatch.setattr(
+        bootstrap_module,
+        "request_ping",
+        fake_request_ping,
+    )
+
+    sleep_calls = 0
+
+    async def fake_sleep(interval):
+        nonlocal sleep_calls
+
+        assert interval == 2.0
+        sleep_calls += 1
+
+        if sleep_calls > 4:
+            raise asyncio.CancelledError
+
+    monkeypatch.setattr(
+        bootstrap_module.asyncio,
+        "sleep",
+        fake_sleep,
+    )
+
+    try:
+        asyncio.run(bootstrap_module.refresh_loop(dht))
+    except asyncio.CancelledError:
+        pass
+
+    # Only two consecutive failures occurred after the successful ping.
+    assert peer_id in dht.routing_table.get_all_peers()
+    assert peer_id in dht.peer_addresses
+
+
+def test_refresh_loop_refreshes_idle_bucket(monkeypatch):
+    """Refresh loop should perform a lookup for an idle bucket."""
+
+    dht = make_dht()
+    dht.node.config.seeds = []
+
+    lookup_targets = []
+
+    async def fake_lookup(dht_instance, target_id):
+        lookup_targets.append(target_id)
+        return []
+
+    monkeypatch.setattr(
+        bootstrap_module,
+        "iterative_find_node",
+        fake_lookup,
+    )
+
+    # Make only bucket 0 idle.
+    for index, bucket in enumerate(dht.routing_table.buckets):
+        bucket.is_idle = lambda idle_seconds, i=index: i == 0
+
+    sleep_calls = 0
+
+    async def fake_sleep(interval):
+        nonlocal sleep_calls
+
+        assert interval == 2.0
+        sleep_calls += 1
+
+        if sleep_calls > 1:
+            raise asyncio.CancelledError
+
+    monkeypatch.setattr(
+        bootstrap_module.asyncio,
+        "sleep",
+        fake_sleep,
+    )
+
+    try:
+        asyncio.run(bootstrap_module.refresh_loop(dht))
+    except asyncio.CancelledError:
+        pass
+
+    # Local node ID is 100. Bucket 0 target is 100 XOR 1 = 101.
+    assert lookup_targets == [101]
+
+
+# ---------------------------------------------------------
+# MULTICAST DISCOVERY TESTS
+# ---------------------------------------------------------
 
 def test_multicast_two_nodes_discover_each_other(monkeypatch):
     """Two nodes with no seeds discover one another using multicast."""
@@ -380,6 +530,10 @@ def test_multicast_socket_closed_after_stop(monkeypatch):
     asyncio.run(run_test())
 
 
+# ---------------------------------------------------------
+# PEER LIST TEST
+# ---------------------------------------------------------
+
 def test_peer_list_returns_peer_objects():
     """Peer list must expose node_id and address as object attributes."""
 
@@ -396,6 +550,10 @@ def test_peer_list_returns_peer_objects():
     assert peer.node_id == node_id_to_hex(200)
     assert peer.address == ("127.0.0.1", 9001)
 
+
+# ---------------------------------------------------------
+# LATE SEED RETRY TEST
+# ---------------------------------------------------------
 
 def test_refresh_loop_retries_seed_when_seed_starts_late(monkeypatch):
     """A node should discover its seed when the seed starts later."""
@@ -451,18 +609,15 @@ def test_refresh_loop_retries_seed_when_seed_starts_late(monkeypatch):
             fake_sleep,
         )
 
-        # Run refresh loop until the fake sleep cancels it.
         try:
             await bootstrap_module.refresh_loop(dht)
         except asyncio.CancelledError:
             pass
 
-        # The refresh loop should have discovered the late seed.
         assert 200 in dht.routing_table.get_all_peers()
         assert dht.peer_addresses[200] == ("127.0.0.1", 9001)
 
     asyncio.run(run_test())
-
 
 
              
