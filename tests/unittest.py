@@ -14,9 +14,7 @@ class TestKBucketWeek3(unittest.TestCase):
         bucket = KBucket()
         bucket.add_peer(100)
 
-        self.assertIsNotNone(
-            bucket.get_last_seen(100)
-        )
+        self.assertIsNotNone(bucket.get_last_seen(100))
 
     def test_update_peer_timestamp(self):
         bucket = KBucket()
@@ -41,7 +39,6 @@ class TestKBucketWeek3(unittest.TestCase):
 
     def test_bucket_idle_detection(self):
         bucket = KBucket()
-
         bucket.last_refreshed = time.monotonic() - 10
 
         self.assertTrue(bucket.is_idle(5))
@@ -51,13 +48,17 @@ class TestKBucketWeek3(unittest.TestCase):
 
         old_time = bucket.last_refreshed
         time.sleep(0.01)
-
         bucket.mark_refreshed()
 
-        self.assertGreater(
-            bucket.last_refreshed,
-            old_time,
-        )
+        self.assertGreater(bucket.last_refreshed, old_time)
+
+    def test_refreshed_bucket_is_not_idle(self):
+        bucket = KBucket()
+
+        bucket.last_refreshed = time.monotonic() - 10
+        bucket.mark_refreshed()
+
+        self.assertFalse(bucket.is_idle(5))
 
 
 class TestRoutingTableWeek3(unittest.TestCase):
@@ -70,9 +71,7 @@ class TestRoutingTableWeek3(unittest.TestCase):
         bucket = self.routing_table.get_bucket(5)
         bucket.last_refreshed = time.monotonic() - 10
 
-        idle_buckets = (
-            self.routing_table.get_idle_buckets(5)
-        )
+        idle_buckets = self.routing_table.get_idle_buckets(5)
 
         self.assertIn(5, idle_buckets)
 
@@ -98,14 +97,9 @@ class TestRoutingTableWeek3(unittest.TestCase):
     def test_generated_target_belongs_to_bucket(self):
         bucket_index = 20
 
-        target_id = (
-            self.local_id ^ (1 << bucket_index)
-        )
+        target_id = self.local_id ^ (1 << bucket_index)
 
-        result = get_bucket_index(
-            self.local_id,
-            target_id,
-        )
+        result = get_bucket_index(self.local_id, target_id)
 
         self.assertEqual(result, bucket_index)
 
