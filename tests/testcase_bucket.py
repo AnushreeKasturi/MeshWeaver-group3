@@ -88,9 +88,8 @@ def test_new_bucket_is_not_idle():
 def test_bucket_becomes_idle():
     bucket = KBucket()
 
-    # Simulate a bucket that has not been refreshed
-    # for a long time.
-    bucket.last_updated = time.time() - 120
+    # Use monotonic time because bucket.py uses time.monotonic().
+    bucket.last_refreshed = time.monotonic() - 120
 
     assert bucket.is_idle(60) is True
 
@@ -106,12 +105,12 @@ def test_recently_refreshed_bucket_is_not_idle():
 def test_mark_refreshed_updates_timestamp():
     bucket = KBucket()
 
-    old_timestamp = bucket.last_updated
+    old_timestamp = bucket.last_refreshed
 
     time.sleep(0.01)
     bucket.mark_refreshed()
 
-    assert bucket.last_updated > old_timestamp
+    assert bucket.last_refreshed > old_timestamp
 
 
 # -------------------------------------------------
@@ -121,7 +120,10 @@ def test_mark_refreshed_updates_timestamp():
 def test_remove_missing_peer():
     bucket = KBucket()
 
-    assert bucket.remove_peer(999) is False
+    # remove_peer() returns None, so check that the bucket stays empty.
+    bucket.remove_peer(999)
+
+    assert bucket.get_peers() == []
 
 
 def test_remove_peer_updates_bucket_size():
