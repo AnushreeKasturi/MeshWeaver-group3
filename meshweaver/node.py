@@ -259,14 +259,15 @@ def _default_transport(node: Node) -> Transport:
 def default_modules(config: NodeConfig) -> list[Module]:
     """The modules a node runs, in start order.
 
-    DHT (member C) first, so peers exist before gossip (member D) needs them.
-    The scheduler (D) and tasks (E) modules are added here when they land.
+    DHT (member C) first, so peers exist before gossip (member D) needs them,
+    then tasks (member E), which runs incoming TASK_SUBMIT requests.
     """
     from gossip import GossipModule
 
     from .dht.node import DHT
+    from .tasks import Tasks
 
-    return [DHT(), GossipModule()]
+    return [DHT(), GossipModule(), Tasks()]
 
 
 # ---------------------------------------------------------------------------
