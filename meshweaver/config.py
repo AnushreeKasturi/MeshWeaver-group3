@@ -74,6 +74,7 @@ class NodeConfig:
     heartbeat_interval: float = 2.0
     heartbeat_max_misses: int = 3
     task_timeout: float = 60.0
+    task_max_attempts: int = 3            # peers to try before giving up on a task
 
     # Runtime and logging (member A)
     shutdown_timeout: float = 5.0        # seconds to wait for modules to stop
@@ -91,7 +92,7 @@ class NodeConfig:
         positive = (
             "max_message_size", "rpc_timeout", "k", "peer_refresh_interval",
             "peer_max_misses", "gossip_interval", "gossip_fanout", "stale_after",
-            "heartbeat_interval", "heartbeat_max_misses", "task_timeout",
+            "heartbeat_interval", "heartbeat_max_misses", "task_timeout", "task_max_attempts",
             "shutdown_timeout", "multicast_interval",
         )
         for name in positive:

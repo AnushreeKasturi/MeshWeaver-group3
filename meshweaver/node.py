@@ -223,6 +223,13 @@ class Node:
     async def __aexit__(self, *exc: Any) -> None:
         await self.stop()
 
+    async def submit(self, func: Callable, *args: Any, **kwargs: Any) -> Any:
+        """Run ``func(*args, **kwargs)`` on the least-loaded peer and return its
+        result. See :mod:`meshweaver.submit` for routing, offers and re-routing."""
+        from .submit import run_task
+
+        return (await run_task(self, func, *args, **kwargs)).value
+
     def peers(self) -> list:
         """Known peers, from the first module that provides ``peer_list()``
         (the DHT). Each peer has ``node_id`` (hex) and ``address``."""
@@ -259,14 +266,15 @@ def _default_transport(node: Node) -> Transport:
 def default_modules(config: NodeConfig) -> list[Module]:
     """The modules a node runs, in start order.
 
-    DHT (member C) first, so peers exist before gossip (member D) needs them.
-    The scheduler (D) and tasks (E) modules are added here when they land.
+    DHT (member C) first, so peers exist before gossip (member D) needs them,
+    then tasks (member E), which runs incoming TASK_SUBMIT requests.
     """
     from gossip import GossipModule
 
     from .dht.node import DHT
+    from .tasks import Tasks
 
-    return [DHT(), GossipModule()]
+    return [DHT(), GossipModule(), Tasks()]
 
 
 # ---------------------------------------------------------------------------

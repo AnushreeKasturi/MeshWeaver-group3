@@ -225,6 +225,29 @@ state, uptime, peer count and every module's `status()`. No module handles it,
 so asking a node for its status never makes the asker its peer. The launcher
 uses it now and the Week 4 dashboard will too.
 
+### Task path (`meshweaver/submit.py`)
+
+`await node.submit(func, *args)` runs a function on the least-loaded peer and
+returns its result. `run_task()` does the same and also reports which node ran
+it and which peers were tried. The steps, and whose code does each one:
+
+1. Package `(func, args, kwargs)` with cloudpickle: E's `serialize_task`.
+2. Pick the peer: D's `select_best_peer` over the gossip load table (lowest CPU,
+   most free RAM on a tie, stale reports skipped), limited to peers the DHT (C)
+   has an address for and not yet tried for this task.
+3. Offer it with `TASK_OFFER`; a peer running D's `TaskOfferHandler` may refuse
+   when busy, and the next best peer is tried. A peer with no offer handler
+   answers `NO_HANDLER`, which counts as accepted.
+4. Send `TASK_SUBMIT` over the transport and wait up to `task_timeout` for the
+   `TASK_RESULT` from E's `Tasks` module.
+5. No result in time (the worker died): re-route to the next best peer, up to
+   `task_max_attempts` peers. A task that raises an exception is reported as
+   `TaskFailed` and not re-routed.
+
+Events logged: `task.submit`, `task.assign`, `task.rejected`, `task.reroute`,
+`task.done`, `task.failed`. Once E's heartbeats land they will detect a dead
+worker in about 6 s instead of waiting for `task_timeout`.
+
 On Windows, `UdpTransport` disables `SIO_UDP_CONNRESET`. Without that, a few
 datagrams sent to a dead node make Windows stop delivering packets to the
 socket, and the node goes deaf exactly when a peer dies.
