@@ -48,11 +48,11 @@ All modules talk through one shared message format and dispatcher in
 |---|---|---|---|
 | **A**: Sai Anushree Kasturi (Team Lead) | System architect: protocol, node runtime, integration, CLI, dashboard | `protocol.py`, `node.py`, `config.py`, `cli.py`, `dashboard.py`, `scripts/`, `tests/integration/` | `member-a` |
 | **B** | Networking core and TLS security | `meshweaver/net/` | `member-b` |
-| **C**: Marimganti Lakshmi Sahana | Kademlia DHT and peer discovery | `meshweaver/dht/` | `member--c` |
-| **D**: PadmaSrivalli Bathula | Gossip protocol and task routing | `gossip/`, `meshweaver/scheduler/` | `member---d` |
-| **E** | Task serialization, execution and fault tolerance | `meshweaver/tasks/` | `member--e` |
+| **C**: Marimganti Lakshmi Sahana | Kademlia DHT and peer discovery | `meshweaver/dht/` | `member-c` |
+| **D**: PadmaSrivalli Bathula | Gossip protocol and task routing | `gossip/` (incl. `router.py`, `handshake.py`) | `member-d` |
+| **E**: Lakshmi Amudalapalli | Task serialization, execution and fault tolerance | `meshweaver/tasks/` | `member-e` |
 
-B and E have not been confirmed on the roster and have made no commits.
+B has not been confirmed on the roster and has made no commits. The C, D and E branches were renamed on 28–29 Nov from `member--c`, `member---d` and `member--e`.
 
 ## Repository layout
 
@@ -63,6 +63,7 @@ MeshWeaver-group3/
 │   ├── node.py          # A: node runtime and Module interface
 │   ├── config.py        # A: ports, intervals, timeouts
 │   ├── logs.py          # A: structured event logging
+│   ├── submit.py        # A: task path: route, offer, send, re-route on failure
 │   ├── transport.py     # A: Transport interface + minimal UDP (until B's net/ lands)
 │   ├── cli.py           # A: `meshweaver start` / `submit` (Week 4)
 │   ├── dashboard.py     # A: live rich dashboard (Week 4)
@@ -110,6 +111,16 @@ Each node runs member C's DHT and member D's gossip. The launcher prints every
 node's DHT peer count and the gossip load reports it holds until every node
 knows all the others, e.g. `Mesh formed in 2.0s: every node knows all 9 others.`
 Logs are in `logs/node-<i>.log`. Ctrl+C stops every node.
+
+### Run a task on the mesh
+
+```python
+result = await node.submit(estimate_pi, 50_000)   # runs on the least-loaded peer
+```
+
+The task is packaged with member E's serializer, routed with member D's
+router and offer handshake, sent to a peer the DHT knows, run by member E's
+executor, and re-routed to the next best peer if the worker dies.
 
 ### Run a single node
 
@@ -208,11 +219,11 @@ Commit small, working pieces every day.
 
 _Last checked: 25 Nov 2026 (end of Week 3). ✅ done · 🟡 partial · ⬜ not started_
 
-| Week | A (`member-a`) | B (`member-b`) | C (`member--c`) | D (`member---d`) | E (`member--e`) |
+| Week | A (`member-a`) | B (`member-b`) | C (`member-c`) | D (`member-d`) | E (`member-e`) |
 |---|---|---|---|---|---|
 | 1 | ✅ Protocol, dispatcher, architecture doc, skeleton | ⬜ No commits | ✅ Node IDs, XOR distance, k-buckets, routing table | ✅ Load collector, gossip message format | ⬜ No commits |
 | 2 | ✅ Node runtime, config, structured logging, 10-node launcher, multicast settings, branches merged into `main` | ⬜ | ✅ PING / STORE / FIND_NODE / FIND_VALUE, iterative lookup (α = 3), seed bootstrap; multicast bootstrap in progress | ✅ `GossipModule`: load to 3 nearest every 5 s, peer load store, 15 s staleness | ⬜ |
-| 3 | ⬜ End-to-end task path, integration tests | ⬜ | ⬜ | ⬜ Router, offer/accept handshake | ⬜ |
+| 3 | ✅ End-to-end task path (`submit.py`), DHT + gossip + tasks wired in, integration tests incl. a worker killed mid-task | ⬜ | 🟡 Seed retry; dead-peer removal, bucket refresh and task records not wired yet | 🟡 Router and offer handshake written; handshake not yet a module | 🟡 Serializer, executor, `Tasks` module; no process pool, timeouts or heartbeats yet |
 | 4 | ⬜ | ⬜ | ⬜ | ⬜ | ⬜ |
 
 ### `main` branch
