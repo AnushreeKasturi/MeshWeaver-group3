@@ -1,4 +1,3 @@
-
 """Seed bootstrap, UDP multicast discovery and periodic DHT refresh."""
 
 import asyncio
@@ -210,15 +209,23 @@ async def refresh_loop(dht):
     """Refresh idle buckets, remove dead peers and retry seeds."""
 
     refresh_interval = dht.node.config.peer_refresh_interval
-
-    # Use the refresh interval as the idle threshold.
     idle_seconds = refresh_interval
+
+    # Track consecutive failed PINGs per peer.
+    peer_misses = {}
+
+    # Remove a peer after this many consecutive failures.
+    max_misses = getattr(
+        dht.node.config,
+        "peer_max_misses",
+        3,
+    )
 
     while True:
         await asyncio.sleep(refresh_interval)
 
         try:
-            # STEP 1: Retry seeds if no peers are known.
+            # STEP 1: Retry seeds if the routing table is empty.
             if not dht.routing_table.get_all_peers():
 
                 dht.log.info(
@@ -245,6 +252,7 @@ async def refresh_loop(dht):
                         )
 
                         dht.add_peer(peer)
+                        peer_misses[peer_id] = 0
 
                         dht.log.info(
                             "Reconnected to seed %s:%s",
@@ -271,16 +279,45 @@ async def refresh_loop(dht):
                 return_exceptions=True,
             )
 
-            # Remove peers that fail their PING.
             for peer_id, result in zip(peers, results):
 
-                if result is not True:
-                    dht.remove_peer(peer_id)
+                if result is True:
+                    # Peer responded: reset its failure counter.
+                    peer_misses[peer_id] = 0
+
+                else:
+                    # Peer failed: increase consecutive miss count.
+                    peer_misses[peer_id] = (
+                        peer_misses.get(peer_id, 0) + 1
+                    )
+
+                    misses = peer_misses[peer_id]
 
                     dht.log.warning(
-                        "Removed unresponsive peer: %s",
+                        "Peer %s missed PING (%s/%s)",
                         peer_id,
+                        misses,
+                        max_misses,
                     )
+
+                    # Remove only after consecutive failures.
+                    if misses >= max_misses:
+                        dht.remove_peer(peer_id)
+                        peer_misses.pop(peer_id, None)
+
+                        dht.log.warning(
+                            "Removed dead peer: %s",
+                            peer_id,
+                        )
+
+            # Remove tracking for peers no longer in the routing table.
+            current_peers = set(
+                dht.routing_table.get_all_peers()
+            )
+
+            for peer_id in list(peer_misses):
+                if peer_id not in current_peers:
+                    peer_misses.pop(peer_id, None)
 
             # STEP 3: Refresh idle buckets.
             idle_buckets = (
@@ -292,7 +329,7 @@ async def refresh_loop(dht):
             for bucket_index in idle_buckets:
 
                 try:
-                    # Generate a target ID inside this bucket.
+                    # Generate a target ID within this bucket's range.
                     target_id = (
                         dht.node.node_id
                         ^ (1 << bucket_index)
@@ -331,5 +368,3 @@ async def refresh_loop(dht):
                 "DHT peer refresh failed: %s",
                 error,
             )
-
-        
