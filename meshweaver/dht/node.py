@@ -58,13 +58,13 @@ class DHT(Module):
 
         self.routing_table = RoutingTable(self.node.node_id)
 
-        # Existing seed bootstrap
+        # Seed bootstrap
         self.spawn(
             bootstrap(self),
             name="dht-bootstrap",
         )
 
-        # Existing periodic peer refresh
+        # Periodic peer refresh and dead-peer cleanup
         self.spawn(
             refresh_loop(self),
             name="dht-refresh",
@@ -369,12 +369,60 @@ class DHT(Module):
                 )
 
         return None
-       
 
-   
-    
-       
+    # -----------------------------------------
+    # TASK RECORDS (WEEK 3)
+    # -----------------------------------------
 
+    async def store_task_record(
+        self,
+        task_id: str,
+        assigned_node: str,
+        status: str,
+    ) -> bool:
+        """Store a task record in the DHT."""
 
-     
+        record = {
+            "task_id": task_id,
+            "assigned_node": assigned_node,
+            "status": status,
+        }
+
+        key = f"task_record:{task_id}"
+
+        return await self.store_value(key, record)
+
+    async def get_task_record(
+        self,
+        task_id: str,
+    ) -> dict | None:
+        """Retrieve a task record from the DHT."""
+
+        key = f"task_record:{task_id}"
+
+        record = await self.find_value(key)
+
+        if record is None:
+            return None
+
+        return record
+
+    async def update_task_status(
+        self,
+        task_id: str,
+        status: str,
+    ) -> bool:
+        """Update the status of an existing task record."""
+
+        record = await self.get_task_record(task_id)
+
+        if record is None:
+            return False
+
+        record["status"] = status
+
+        return await self.store_value(
+            f"task_record:{task_id}",
+            record,
+        )
              
