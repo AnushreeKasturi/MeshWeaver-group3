@@ -1,8 +1,8 @@
-
 """MeshWeaver Distributed Hash Table module."""
 
 from __future__ import annotations
 
+import time
 from typing import Any
 from types import SimpleNamespace
 
@@ -22,7 +22,12 @@ from .routing_table import RoutingTable
 from .node_id import generate_node_id
 from .lookup import iterative_find_node
 from .rpc import request_store, request_find_value
-from .bootstrap import bootstrap, multicast_discovery, refresh_loop
+from .bootstrap import (
+    bootstrap,
+    multicast_discovery,
+    refresh_loop,
+    liveness_loop,
+)
 
 
 class DHT(Module):
@@ -43,6 +48,13 @@ class DHT(Module):
 
         # Separate UDP socket used for multicast discovery
         self._multicast_socket = None
+
+        # Recently removed peers:
+        # peer ID -> time of removal (monotonic clock)
+        self.recently_removed: dict[int, float] = {}
+
+        # Prevent immediate re-addition of dead peers.
+        self.peer_readd_cooldown = 30.0
 
     def handlers(self):
         """Register DHT message handlers."""
@@ -65,10 +77,16 @@ class DHT(Module):
             name="dht-bootstrap",
         )
 
-        # Periodic peer refresh and dead-peer cleanup
+        # Bucket refresh runs independently.
         self.spawn(
             refresh_loop(self),
             name="dht-refresh",
+        )
+
+        # Peer liveness checks run in their own loop.
+        self.spawn(
+            liveness_loop(self),
+            name="dht-liveness",
         )
 
         # Optional UDP multicast discovery
@@ -99,12 +117,37 @@ class DHT(Module):
     # -----------------------------------------
 
     def add_peer(self, peer: PeerInfo) -> bool:
-        """Add a peer to the routing table."""
+        """Add a peer unless it was recently removed."""
 
         peer_id = node_id_from_hex(peer.node_id)
 
         if peer_id == self.node.node_id:
             return False
+
+        # Support lightweight test instances created with DHT.__new__.
+        if not hasattr(self, "recently_removed"):
+            self.recently_removed = {}
+
+        cooldown = getattr(
+            self,
+            "peer_readd_cooldown",
+            30.0,
+        )
+
+        removed_at = self.recently_removed.get(peer_id)
+
+        if removed_at is not None:
+            elapsed = time.monotonic() - removed_at
+
+            if elapsed < cooldown:
+                self.log.debug(
+                    "Ignoring recently removed peer %s",
+                    peer_id,
+                )
+                return False
+
+            # Cooldown has expired.
+            self.recently_removed.pop(peer_id, None)
 
         added = self.routing_table.add_peer(peer_id)
 
@@ -117,12 +160,17 @@ class DHT(Module):
         return added
 
     def remove_peer(self, peer_id: int) -> bool:
-        """Remove a peer and its network address."""
+        """Remove a peer and remember its removal time."""
 
         removed = self.routing_table.remove_peer(peer_id)
 
         if removed:
             self.peer_addresses.pop(peer_id, None)
+
+            if not hasattr(self, "recently_removed"):
+                self.recently_removed = {}
+
+            self.recently_removed[peer_id] = time.monotonic()
 
         return removed
 
@@ -207,7 +255,6 @@ class DHT(Module):
     async def on_find_node(self, msg, addr):
         """Return the closest known peers."""
 
-        # Learn about the requesting peer.
         self.add_peer(
             PeerInfo(
                 msg.sender_id,
@@ -235,7 +282,6 @@ class DHT(Module):
     async def on_store(self, msg, addr):
         """Store a key-value pair locally."""
 
-        # Learn about the requesting peer.
         self.add_peer(
             PeerInfo(
                 msg.sender_id,
@@ -261,7 +307,6 @@ class DHT(Module):
     async def on_find_value(self, msg, addr):
         """Return a stored value or nearby peers."""
 
-        # Learn about the requesting peer.
         self.add_peer(
             PeerInfo(
                 msg.sender_id,
@@ -304,8 +349,13 @@ class DHT(Module):
             target_id,
         )
 
-    async def store_value(self, key: str, value: Any):
-        """Store locally and replicate to closest peers."""
+    async def store_value(self, key: str, value: Any) -> bool:
+        """Store locally and replicate to closest peers.
+
+        Local storage is successful immediately. If remote peers
+        are available, at least one successful replica is enough
+        for the operation to return True.
+        """
 
         self.data_store[key] = value
 
@@ -338,7 +388,9 @@ class DHT(Module):
 
                 results.append(False)
 
-        return all(results) if results else True
+        # Local copy is already stored.
+        # If replicas were attempted, at least one must succeed.
+        return any(results) if results else True
 
     async def find_value(self, key: str):
         """Find a value locally or on remote peers."""
