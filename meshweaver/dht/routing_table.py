@@ -1,158 +1,417 @@
+"""Seed bootstrap, UDP multicast discovery and periodic DHT refresh."""
 
-"""Kademlia routing table for managing known peers.
+import asyncio
+import json
+import random
+import socket
+import struct
 
-The routing table contains 160 K-Buckets for a 160-bit node ID space.
-Each bucket stores peers grouped by XOR distance from the local node.
-"""
+from ..protocol import (
+    MessageType,
+    Ping,
+    PeerInfo,
+    node_id_from_hex,
+    node_id_to_hex,
+)
 
-from .bucket import KBucket
-from .node_id import get_bucket_index
-
-ID_BITS = 160
+from .lookup import iterative_find_node
+from .rpc import request_ping
 
 
-class RoutingTable:
-    """Maintain peer information using Kademlia distance buckets."""
+async def bootstrap(dht):
+    """Connect to configured seed nodes, then perform a normal DHT lookup."""
 
-    def __init__(self, local_node_id):
-        """Initialize the routing table for the local node.
+    seeds = dht.node.config.seeds
 
-        Args:
-            local_node_id (int): The local node's 160-bit ID.
-        """
-        self.local_node_id = local_node_id
+    for host, port in seeds:
+        try:
+            response = await dht.node.request(
+                (host, port),
+                MessageType.PING,
+                Ping(port=dht.node.config.port),
+                timeout=dht.node.config.rpc_timeout,
+            )
 
-        # One K-Bucket for each possible XOR distance range.
-        self.buckets = [
-            KBucket() for _ in range(ID_BITS)
-        ]
+            peer_id = node_id_from_hex(response.sender_id)
 
-    def add_peer(self, peer_id):
-        """Add a peer to the appropriate bucket.
+            peer = PeerInfo(
+                node_id=node_id_to_hex(peer_id),
+                host=host,
+                port=port,
+            )
 
-        The local node is never added to its own routing table.
+            dht.add_peer(peer)
 
-        Args:
-            peer_id (int): The peer's 160-bit node ID.
+            dht.log.info("Connected to seed %s:%s", host, port)
 
-        Returns:
-            bool: True if the peer was added or already existed.
-                  False if the peer is the local node or the bucket
-                  is full and requires a replacement decision.
-        """
-        if peer_id == self.local_node_id:
-            return False
+        except Exception as error:
+            dht.log.warning(
+                "Could not connect to seed %s:%s: %s",
+                host,
+                port,
+                error,
+            )
 
-        index = get_bucket_index(
-            self.local_node_id,
-            peer_id
+    await iterative_find_node(dht, dht.node.node_id)
+
+
+def _get_advertised_host(dht, multicast_group, multicast_port):
+    """Choose an address other nodes can use to contact this node."""
+
+    address = dht.node.address
+    if address is None:
+        raise RuntimeError("Node transport has not started")
+
+    host, _port = address
+
+    if host not in ("0.0.0.0", "::", ""):
+        return host
+
+    probe = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+    try:
+        probe.connect((multicast_group, multicast_port))
+        return probe.getsockname()[0]
+    finally:
+        probe.close()
+
+
+async def multicast_discovery(dht):
+    """Discover peers by exchanging UDP multicast announcements."""
+
+    config = dht.node.config
+    group = config.multicast_group
+    multicast_port = config.multicast_port
+    interval = config.multicast_interval
+
+    sock = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+
+    try:
+        sock.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
+        sock.bind(("", multicast_port))
+
+        membership = struct.pack(
+            "4s4s",
+            socket.inet_aton(group),
+            socket.inet_aton("0.0.0.0"),
         )
 
-        if index == -1:
-            return False
-
-        result = self.buckets[index].add_peer(peer_id)
-
-        # None means added or already present.
-        # A peer ID means the bucket is full.
-        return result is None
-
-    def remove_peer(self, peer_id):
-        """Remove a peer from the routing table.
-
-        Args:
-            peer_id (int): The peer's node ID.
-
-        Returns:
-            bool: True if the peer was removed, otherwise False.
-        """
-        index = get_bucket_index(
-            self.local_node_id,
-            peer_id
+        sock.setsockopt(
+            socket.IPPROTO_IP,
+            socket.IP_ADD_MEMBERSHIP,
+            membership,
         )
 
-        if index == -1:
-            return False
+        sock.setsockopt(socket.IPPROTO_IP, socket.IP_MULTICAST_TTL, 1)
+        sock.setsockopt(socket.IPPROTO_IP, socket.IP_MULTICAST_LOOP, 1)
+        sock.setblocking(False)
 
-        bucket = self.buckets[index]
+        dht._multicast_socket = sock
 
-        if peer_id not in bucket.get_peers():
-            return False
-
-        bucket.remove_peer(peer_id)
-        return True
-
-    def get_bucket(self, index):
-        """Return the K-Bucket at the specified index.
-
-        Args:
-            index (int): Bucket index between 0 and 159.
-
-        Returns:
-            KBucket: The bucket at the specified index.
-
-        Raises:
-            IndexError: If the bucket index is invalid.
-        """
-        if not 0 <= index < ID_BITS:
-            raise IndexError("Invalid bucket index")
-
-        return self.buckets[index]
-
-    def get_all_peers(self):
-        """Return all peer IDs stored in the routing table.
-
-        Returns:
-            list: A list of peer IDs from all buckets.
-        """
-        peers = []
-
-        for bucket in self.buckets:
-            peers.extend(bucket.get_peers())
-
-        return peers
-
-    def get_peer_count(self):
-        """Return the total number of peers in the routing table."""
-        return len(self.get_all_peers())
-
-    def get_idle_buckets(self, idle_seconds):
-        """Return indexes of buckets that need refreshing.
-
-        A bucket is considered idle if it has not been refreshed
-        for at least the specified number of seconds.
-
-        Args:
-            idle_seconds (float): Minimum idle duration.
-
-        Returns:
-            list: Indexes of idle buckets.
-        """
-        return [
-            index
-            for index, bucket in enumerate(self.buckets)
-            if bucket.is_idle(idle_seconds)
-        ]
-
-    def mark_bucket_refreshed(self, index):
-        """Mark a bucket as recently refreshed.
-
-        Args:
-            index (int): Bucket index to update.
-        """
-        self.get_bucket(index).mark_refreshed()
-
-    def get_bucket_index(self, peer_id):
-        """Return the bucket index corresponding to a peer ID.
-
-        Args:
-            peer_id (int): The peer's 160-bit node ID.
-
-        Returns:
-            int: Bucket index, or -1 if the peer ID is identical
-                 to the local node ID.
-        """
-        return get_bucket_index(
-            self.local_node_id,
-            peer_id
+        advertised_host = _get_advertised_host(
+            dht,
+            group,
+            multicast_port,
         )
+
+        actual_address = dht.node.address
+        if actual_address is None:
+            raise RuntimeError("Node transport has not started")
+
+        announcement = {
+            "node_id": dht.node.id_hex,
+            "host": advertised_host,
+            "port": actual_address[1],
+        }
+
+        message = json.dumps(announcement).encode("utf-8")
+        destination = (group, multicast_port)
+        loop = asyncio.get_running_loop()
+
+        dht.log.info(
+            "Multicast discovery started on %s:%s",
+            group,
+            multicast_port,
+        )
+
+        next_announcement = 0.0
+
+        while True:
+            now = loop.time()
+
+            if now >= next_announcement:
+                await loop.sock_sendto(sock, message, destination)
+                next_announcement = loop.time() + interval
+
+            timeout = max(0.1, next_announcement - loop.time())
+
+            try:
+                data, _sender_address = await asyncio.wait_for(
+                    loop.sock_recvfrom(sock, 4096),
+                    timeout=timeout,
+                )
+            except asyncio.TimeoutError:
+                continue
+
+            try:
+                announcement = json.loads(data.decode("utf-8"))
+
+                peer_id_hex = announcement["node_id"]
+                peer_host = announcement["host"]
+                peer_port = int(announcement["port"])
+
+                peer_id = node_id_from_hex(peer_id_hex)
+
+                if peer_id == dht.node.node_id:
+                    continue
+
+                if not peer_host or not 0 < peer_port < 65536:
+                    continue
+
+                peer = PeerInfo(
+                    node_id=node_id_to_hex(peer_id),
+                    host=peer_host,
+                    port=peer_port,
+                )
+
+                dht.add_peer(peer)
+
+                dht.log.info(
+                    "Discovered peer %s at %s:%s",
+                    peer_id_hex,
+                    peer_host,
+                    peer_port,
+                )
+
+                await iterative_find_node(dht, dht.node.node_id)
+
+            except (KeyError, TypeError, ValueError, UnicodeDecodeError) as error:
+                dht.log.warning(
+                    "Ignoring invalid multicast announcement: %s",
+                    error,
+                )
+
+            except asyncio.CancelledError:
+                raise
+
+            except Exception as error:
+                dht.log.warning(
+                    "Multicast peer discovery failed: %s",
+                    error,
+                )
+
+    finally:
+        if getattr(dht, "_multicast_socket", None) is sock:
+            dht._multicast_socket = None
+
+        sock.close()
+
+
+async def liveness_loop(dht):
+    """
+    Check peer liveness independently from bucket refresh.
+
+    A peer is removed after the configured number of consecutive
+    failed PING requests.
+    """
+
+    interval = getattr(
+        dht.node.config,
+        "peer_liveness_interval",
+        dht.node.config.peer_refresh_interval,
+    )
+
+    max_misses = getattr(
+        dht.node.config,
+        "peer_max_misses",
+        3,
+    )
+
+    peer_misses = {}
+
+    while True:
+        await asyncio.sleep(interval)
+
+        try:
+            peers = dht.routing_table.get_all_peers()
+
+            if not peers:
+                peer_misses.clear()
+                continue
+
+            results = await asyncio.gather(
+                *[
+                    request_ping(dht, peer_id)
+                    for peer_id in peers
+                ],
+                return_exceptions=True,
+            )
+
+            for peer_id, result in zip(peers, results):
+
+                # Ignore peers that were removed by another operation.
+                if peer_id not in dht.routing_table.get_all_peers():
+                    peer_misses.pop(peer_id, None)
+                    continue
+
+                if result is True:
+                    peer_misses[peer_id] = 0
+                    continue
+
+                peer_misses[peer_id] = (
+                    peer_misses.get(peer_id, 0) + 1
+                )
+
+                misses = peer_misses[peer_id]
+
+                dht.log.warning(
+                    "Peer %s missed PING (%s/%s)",
+                    peer_id,
+                    misses,
+                    max_misses,
+                )
+
+                if misses >= max_misses:
+                    dht.remove_peer(peer_id)
+                    peer_misses.pop(peer_id, None)
+
+                    dht.log.event(
+                        "peer.leave",
+                        peer=peer_id,
+                        reason="no reply",
+                    )
+
+                    dht.log.warning(
+                        "Removed dead peer: %s",
+                        peer_id,
+                    )
+
+            current_peers = set(
+                dht.routing_table.get_all_peers()
+            )
+
+            for peer_id in list(peer_misses):
+                if peer_id not in current_peers:
+                    peer_misses.pop(peer_id, None)
+
+        except asyncio.CancelledError:
+            raise
+
+        except Exception as error:
+            dht.log.warning(
+                "Peer liveness check failed: %s",
+                error,
+            )
+
+
+async def refresh_loop(dht):
+    """
+    Refresh non-empty idle buckets independently from peer liveness.
+
+    Bucket refresh uses a longer idle period to avoid unnecessary
+    FIND_NODE requests.
+    """
+
+    refresh_interval = dht.node.config.peer_refresh_interval
+
+    idle_seconds = getattr(
+        dht.node.config,
+        "bucket_idle_seconds",
+        60.0,
+    )
+
+    while True:
+        await asyncio.sleep(refresh_interval)
+
+        try:
+            # Retry seeds when the routing table is empty.
+            if not dht.routing_table.get_all_peers():
+
+                dht.log.info(
+                    "Routing table is empty. Retrying seed connections."
+                )
+
+                for host, port in dht.node.config.seeds:
+                    try:
+                        response = await dht.node.request(
+                            (host, port),
+                            MessageType.PING,
+                            Ping(port=dht.node.config.port),
+                            timeout=dht.node.config.rpc_timeout,
+                        )
+
+                        peer_id = node_id_from_hex(
+                            response.sender_id
+                        )
+
+                        peer = PeerInfo(
+                            node_id=node_id_to_hex(peer_id),
+                            host=host,
+                            port=port,
+                        )
+
+                        dht.add_peer(peer)
+
+                        dht.log.info(
+                            "Reconnected to seed %s:%s",
+                            host,
+                            port,
+                        )
+
+                    except Exception as error:
+                        dht.log.warning(
+                            "Seed retry failed for %s:%s: %s",
+                            host,
+                            port,
+                            error,
+                        )
+
+            # Get only idle buckets containing peers.
+            idle_buckets = dht.routing_table.get_idle_buckets(
+                idle_seconds
+            )
+
+            for bucket_index in idle_buckets:
+
+                try:
+                    distance = (
+                        (1 << bucket_index)
+                        | random.getrandbits(bucket_index)
+                    )
+
+                    target_id = (
+                        dht.node.node_id ^ distance
+                    )
+
+                    await iterative_find_node(
+                        dht,
+                        target_id,
+                    )
+
+                    dht.log.info(
+                        "Refreshed bucket %s",
+                        bucket_index,
+                    )
+
+                except asyncio.CancelledError:
+                    raise
+
+                except Exception as error:
+                    dht.log.warning(
+                        "Bucket %s refresh failed: %s",
+                        bucket_index,
+                        error,
+                    )
+
+                finally:
+                    dht.routing_table.mark_bucket_refreshed(
+                        bucket_index
+                    )
+
+        except asyncio.CancelledError:
+            raise
+
+        except Exception as error:
+            dht.log.warning(
+                "DHT bucket refresh failed: %s",
+                error,
+            )
