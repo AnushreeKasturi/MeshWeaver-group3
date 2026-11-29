@@ -1,3 +1,4 @@
+
 """MeshWeaver Distributed Hash Table module."""
 
 from __future__ import annotations
@@ -425,4 +426,3 @@ class DHT(Module):
             f"task_record:{task_id}",
             record,
         )
-             
