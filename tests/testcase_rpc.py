@@ -1,5 +1,6 @@
 import asyncio
 from types import SimpleNamespace
+from unittest.mock import MagicMock
 
 from meshweaver.dht.rpc import (
     request_ping,
@@ -68,6 +69,9 @@ def make_dht(response=None, error=None):
         error=error,
     )
 
+    # Mock logger required by rpc.py when requests fail.
+    dht.log = MagicMock()
+
     return dht
 
 
@@ -83,9 +87,7 @@ def test_request_ping_success():
         )
     )
 
-    result = asyncio.run(
-        request_ping(dht, 200)
-    )
+    result = asyncio.run(request_ping(dht, 200))
 
     assert result is True
     assert len(dht.node.calls) == 1
@@ -101,9 +103,7 @@ def test_request_ping_failure():
         )
     )
 
-    result = asyncio.run(
-        request_ping(dht, 200)
-    )
+    result = asyncio.run(request_ping(dht, 200))
 
     assert result is False
 
@@ -116,9 +116,7 @@ def test_request_ping_unknown_peer():
         )
     )
 
-    result = asyncio.run(
-        request_ping(dht, 999)
-    )
+    result = asyncio.run(request_ping(dht, 999))
 
     assert result is False
     assert dht.node.calls == []
@@ -129,9 +127,7 @@ def test_request_ping_handles_exception():
         error=TimeoutError("Peer did not respond")
     )
 
-    result = asyncio.run(
-        request_ping(dht, 200)
-    )
+    result = asyncio.run(request_ping(dht, 200))
 
     assert result is False
 
