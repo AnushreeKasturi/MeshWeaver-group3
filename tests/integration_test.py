@@ -1,8 +1,9 @@
+
 """Integration tests for Member C - DHT Week 3."""
 
 import unittest
 from types import SimpleNamespace
-from unittest.mock import AsyncMock, MagicMock
+from unittest.mock import AsyncMock, MagicMock, patch
 
 from meshweaver.dht.node import DHT
 from meshweaver.dht.rpc import request_ping
@@ -195,7 +196,7 @@ class TestDHTWeek3Integration(unittest.IsolatedAsyncioTestCase):
         self.assertFalse(result)
 
     # -----------------------------------------
-    # TWO-NODE REPLICATION TEST
+    # TWO-NODE TASK RECORD REPLICATION
     # -----------------------------------------
 
     async def test_task_record_replication_to_second_node(self):
@@ -208,20 +209,18 @@ class TestDHTWeek3Integration(unittest.IsolatedAsyncioTestCase):
             "status": "assigned",
         }
 
-        node_a.data_store[
-            "task_record:TASK202"
-        ] = task_record
-
-        # Simulate a successful STORE RPC from A to B.
+        # Node A knows Node B.
         node_a.peer_addresses[2000] = (
             "127.0.0.1",
             8001,
         )
 
+        # Simulate lookup finding Node B.
         node_a.find_node = AsyncMock(
             return_value=[2000]
         )
 
+        # Simulate a successful STORE RPC from A to B.
         async def fake_request_store(
             dht,
             peer_id,
@@ -231,18 +230,23 @@ class TestDHTWeek3Integration(unittest.IsolatedAsyncioTestCase):
             node_b.data_store[key] = value
             return True
 
-        from unittest.mock import patch
-
         with patch(
             "meshweaver.dht.node.request_store",
             new=fake_request_store,
         ):
-            result = await node_a.store_value(
-                "task_record:TASK202",
-                task_record,
+            result = await node_a.store_task_record(
+                "TASK202",
+                "NODE_A",
+                "assigned",
             )
 
         self.assertTrue(result)
+
+        # Confirm Node B received the replicated record.
+        self.assertIn(
+            "task_record:TASK202",
+            node_b.data_store,
+        )
 
         self.assertEqual(
             node_b.data_store["task_record:TASK202"],
@@ -252,9 +256,9 @@ class TestDHTWeek3Integration(unittest.IsolatedAsyncioTestCase):
         # Simulate Node A becoming unavailable.
         node_a.data_store.clear()
 
-        # Node B can still retrieve its replicated record.
-        recovered_record = node_b.data_store.get(
-            "task_record:TASK202"
+        # Retrieve the record using Node B's DHT method.
+        recovered_record = await node_b.get_task_record(
+            "TASK202"
         )
 
         self.assertEqual(
