@@ -1,7 +1,9 @@
+
 """Seed bootstrap, UDP multicast discovery and periodic DHT refresh."""
 
 import asyncio
 import json
+import random
 import socket
 import struct
 
@@ -305,6 +307,12 @@ async def refresh_loop(dht):
                         dht.remove_peer(peer_id)
                         peer_misses.pop(peer_id, None)
 
+                        dht.log.event(
+                            "peer.leave",
+                            peer=peer_id,
+                            reason="no reply",
+                        )
+
                         dht.log.warning(
                             "Removed dead peer: %s",
                             peer_id,
@@ -329,10 +337,14 @@ async def refresh_loop(dht):
             for bucket_index in idle_buckets:
 
                 try:
-                    # Generate a target ID within this bucket's range.
+                    # Generate a random ID within this bucket's range.
+                    distance = (
+                        (1 << bucket_index)
+                        | random.getrandbits(bucket_index)
+                    )
+
                     target_id = (
-                        dht.node.node_id
-                        ^ (1 << bucket_index)
+                        dht.node.node_id ^ distance
                     )
 
                     await iterative_find_node(
