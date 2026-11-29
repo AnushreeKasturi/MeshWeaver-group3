@@ -223,6 +223,13 @@ class Node:
     async def __aexit__(self, *exc: Any) -> None:
         await self.stop()
 
+    async def submit(self, func: Callable, *args: Any, **kwargs: Any) -> Any:
+        """Run ``func(*args, **kwargs)`` on the least-loaded peer and return its
+        result. See :mod:`meshweaver.submit` for routing, offers and re-routing."""
+        from .submit import run_task
+
+        return (await run_task(self, func, *args, **kwargs)).value
+
     def peers(self) -> list:
         """Known peers, from the first module that provides ``peer_list()``
         (the DHT). Each peer has ``node_id`` (hex) and ``address``."""
