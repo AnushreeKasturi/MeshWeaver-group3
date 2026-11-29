@@ -57,9 +57,9 @@ async def stop_all(nodes):
     await asyncio.gather(*(n.stop() for n in nodes))
 
 
-def test_default_modules_are_dht_then_gossip():
+def test_default_modules_are_dht_gossip_then_tasks():
     node = Node(NodeConfig(port=0))
-    assert [m.name for m in node.modules] == ["dht", "gossip"]
+    assert [m.name for m in node.modules] == ["dht", "gossip", "tasks"]
 
 
 def test_ten_nodes_form_a_full_mesh_through_the_dht():
@@ -179,7 +179,7 @@ def test_status_reports_peers_and_does_not_add_the_asker_as_a_peer():
             assert reply.type is MessageType.STATUS_REPLY
             st = reply.parsed()
             assert st.name == "node-0" and st.state == "running" and st.peers == 2
-            assert set(st.modules) == {"dht", "gossip"}
+            assert set(st.modules) == {"dht", "gossip", "tasks"}
             await asyncio.sleep(0.5)
             assert outsider.id_hex not in peer_ids(nodes[0])
         finally:
