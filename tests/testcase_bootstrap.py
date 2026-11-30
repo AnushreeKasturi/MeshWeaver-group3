@@ -1,4 +1,3 @@
-
 """Unit and integration tests for Member C - DHT Week 3."""
 
 import asyncio
@@ -239,7 +238,7 @@ def test_dead_peer_removed_after_three_failed_pings(monkeypatch):
     )
 
     try:
-        asyncio.run(bootstrap_module.refresh_loop(dht))
+        asyncio.run(bootstrap_module.liveness_loop(dht))
     except asyncio.CancelledError:
         pass
 
@@ -287,7 +286,7 @@ def test_peer_leave_event_logged_after_removal(monkeypatch):
     )
 
     try:
-        asyncio.run(bootstrap_module.refresh_loop(dht))
+        asyncio.run(bootstrap_module.liveness_loop(dht))
     except asyncio.CancelledError:
         pass
 
@@ -346,7 +345,7 @@ def test_peer_failure_counter_resets_after_success(monkeypatch):
     )
 
     try:
-        asyncio.run(bootstrap_module.refresh_loop(dht))
+        asyncio.run(bootstrap_module.liveness_loop(dht))
     except asyncio.CancelledError:
         pass
 
@@ -698,4 +697,3 @@ def test_refresh_loop_retries_seed_when_seed_starts_late(monkeypatch):
         assert dht.peer_addresses[200] == ("127.0.0.1", 9001)
 
     asyncio.run(run_test())
-
