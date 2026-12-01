@@ -1,3 +1,4 @@
+
 """Unit and integration tests for Member C - DHT Week 3."""
 
 import asyncio
@@ -372,11 +373,15 @@ def test_refresh_loop_refreshes_idle_bucket(monkeypatch):
         fake_lookup,
     )
 
-    # Make only bucket 3 idle.
+    # Add a peer to bucket 3 so it is not empty.
     bucket_index = 3
+    peer_id = dht.node.node_id ^ (1 << bucket_index)
+    dht.routing_table.add_peer(peer_id)
+
     bucket = dht.routing_table.get_bucket(bucket_index)
     previous_refresh_time = bucket.last_refreshed
 
+    # Make only bucket 3 idle.
     for index, current_bucket in enumerate(dht.routing_table.buckets):
         current_bucket.is_idle = (
             lambda idle_seconds, i=index: i == bucket_index
