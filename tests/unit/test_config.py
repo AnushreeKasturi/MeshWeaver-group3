@@ -115,3 +115,12 @@ def test_multicast_settings_from_env_and_overrides():
 def test_multicast_validation(changes):
     with pytest.raises(ValueError):
         NodeConfig(**changes)
+
+
+def test_dht_liveness_and_bucket_settings():
+    c = NodeConfig()
+    assert c.peer_liveness_interval == 2.0 and c.bucket_idle_seconds == 60.0
+    c = load_config(env={"MESHWEAVER_BUCKET_IDLE_SECONDS": "30"})
+    assert c.bucket_idle_seconds == 30.0
+    with pytest.raises(ValueError):
+        NodeConfig(peer_liveness_interval=0)
