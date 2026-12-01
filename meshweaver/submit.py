@@ -25,6 +25,8 @@ from the task itself, so running it elsewhere would fail the same way.
 
 from __future__ import annotations
 
+import asyncio
+import time
 import uuid
 from dataclasses import dataclass, field
 from typing import TYPE_CHECKING, Any, Callable, Optional
@@ -70,15 +72,29 @@ class TaskOutcome:
 AssignHook = Callable[[str, str, Address], None]   # (task_id, node_id, address)
 
 
+def _busy_peers(node: "Node") -> set[str]:
+    """Peers chosen for, or running, a task this node submitted."""
+    active = {TaskStatus.PENDING.value, TaskStatus.ASSIGNED.value}
+    return {t["worker"] for t in node.tasks.values()
+            if t.get("status") in active and t.get("worker")}
+
+
 def _choose_peer(node: "Node", exclude: set[str]) -> Optional[tuple[str, Address]]:
-    """Least-loaded fresh peer with a known address, via member D's router."""
+    """Least-loaded fresh peer with a known address, via member D's router.
+
+    Load reports refresh only every ``gossip_interval``, so a burst of tasks
+    would all pick the same "least loaded" peer. Peers already running one of
+    this node's tasks are therefore skipped while any other peer is free.
+    """
     from gossip.router import select_best_peer
 
     addresses = {p.node_id: tuple(p.address) for p in node.peers()}
     loads = node.module("gossip").get_peer_loads()
     candidates = [load for node_id, load in loads.items()
                   if node_id in addresses and node_id not in exclude]
-    best = select_best_peer(candidates, stale_after=node.config.stale_after)
+    busy = _busy_peers(node)
+    idle = [c for c in candidates if c.node_id not in busy]
+    best = select_best_peer(idle or candidates, stale_after=node.config.stale_after)
     if best is None:
         return None
     return best.node_id, addresses[best.node_id]
@@ -95,20 +111,72 @@ async def _offer(node: "Node", task_id: str, addr: Address) -> tuple[bool, str]:
     return False, f"unexpected reply {reply.type.value}"
 
 
+async def pull_loads_from_peers(node: "Node") -> int:
+    """Copy the load reports that peers hold into this node's gossip store.
+
+    Gossip pushes each node's load only to its ``gossip_fanout`` nearest
+    neighbours, so a newly joined client may hear from nobody. Every node is
+    someone's neighbour, though, so asking each peer for STATUS (which lists
+    the reports it holds) and merging them gives the client a full load table.
+    Returns how many reports were added or refreshed.
+    """
+    from .protocol import Status
+
+    store = node.module("gossip").peer_store
+
+    async def ask(addr):
+        try:
+            reply = await node.request(addr, MessageType.STATUS, Status(), timeout=1.0)
+        except TransportError:
+            return {}
+        return reply.parsed().loads if reply.type is MessageType.STATUS_REPLY else {}
+
+    now = time.time()
+    views = await asyncio.gather(*(ask(tuple(p.address)) for p in node.peers()))
+    added = 0
+    for loads in views:
+        for node_id, rep in loads.items():
+            if node_id == node.id_hex:
+                continue
+            ts = now - rep["age"]
+            mine = store.get_peer(node_id)
+            if mine is not None and mine.timestamp >= ts:
+                continue
+            try:
+                store.update_peer({"type": "GOSSIP_LOAD", "sender_id": node_id,
+                                   "payload": {"node_id": node_id, "cpu_usage": rep["cpu"],
+                                               "free_ram_gb": rep["ram"], "timestamp": ts}})
+                added += 1
+            except (ValueError, KeyError, TypeError):
+                continue
+    return added
+
+
 async def run_task(node: "Node", func: Callable, *args: Any,
                    on_assign: Optional[AssignHook] = None, **kwargs: Any) -> TaskOutcome:
-    """Run ``func(*args, **kwargs)`` on the best peer and return the outcome."""
+    """Run ``func(*args, **kwargs)`` on the best peer and return the outcome.
+
+    The task's state is kept in ``node.tasks`` (shown by STATUS and the
+    dashboard): pending -> assigned -> (re-routed -> assigned ...) -> done | failed.
+    """
     from .tasks.serializer import serialize_task
 
     cfg = node.config
     task_id = uuid.uuid4().hex
+    name = getattr(func, "__name__", type(func).__name__)
     blob = serialize_task(func, args, kwargs)
     submit = TaskSubmit(task_id=task_id, blob=blob, timeout=cfg.task_timeout)
     size = len(node.message(MessageType.TASK_SUBMIT, submit).encode())
     if size > cfg.max_message_size:
         raise TaskError(f"task {task_id} is {size} bytes, over the {cfg.max_message_size}-byte "
                         "message limit (large tasks need member B's TCP channel)")
-    node.log.event("task.submit", task=task_id, bytes=size)
+    node.log.event("task.submit", task=task_id, func=name, bytes=size)
+    node.record_task(task_id, func=name, status=TaskStatus.PENDING.value,
+                     worker=None, attempts=0, error="")
+
+    def fail(exc: TaskError) -> TaskError:
+        node.record_task(task_id, status=TaskStatus.FAILED.value, error=str(exc))
+        return exc
 
     tried: list[str] = []
     lost = 0
@@ -118,11 +186,15 @@ async def run_task(node: "Node", func: Callable, *args: Any,
             break
         peer_id, addr = choice
         tried.append(peer_id)
+        # Reserve the peer now, before awaiting the offer, so concurrent
+        # submissions from this node pick different peers.
+        node.record_task(task_id, worker=peer_id)
 
         try:
             accepted, reason = await _offer(node, task_id, addr)
         except TransportError:
             node.log.event("task.reroute", task=task_id, peer=peer_id, reason="no offer reply")
+            node.record_task(task_id, status=TaskStatus.REROUTED.value, attempts=len(tried))
             lost += 1
             continue
         if not accepted:
@@ -130,6 +202,8 @@ async def run_task(node: "Node", func: Callable, *args: Any,
             continue
 
         node.log.event("task.assign", task=task_id, peer=peer_id, attempt=len(tried))
+        node.record_task(task_id, status=TaskStatus.ASSIGNED.value, worker=peer_id,
+                         attempts=len(tried))
         if on_assign is not None:
             on_assign(task_id, peer_id, addr)
         try:
@@ -138,24 +212,27 @@ async def run_task(node: "Node", func: Callable, *args: Any,
         except TransportError:
             node.log.event("task.reroute", task=task_id, peer=peer_id,
                            reason="no result before timeout")
+            node.record_task(task_id, status=TaskStatus.REROUTED.value)
             lost += 1
             continue
 
         if reply.type is MessageType.ERROR:
             info = reply.parsed()
             node.log.event("task.reroute", task=task_id, peer=peer_id, reason=info.code)
+            node.record_task(task_id, status=TaskStatus.REROUTED.value)
             continue
         result = reply.parsed()
         if result.status == TaskStatus.DONE.value:
             value = cloudpickle.loads(result.result) if result.result is not None else None
             node.log.event("task.done", task=task_id, peer=peer_id, attempts=len(tried))
+            node.record_task(task_id, status=TaskStatus.DONE.value, result=repr(value)[:60])
             return TaskOutcome(task_id, value, peer_id, len(tried), tried)
         node.log.event("task.failed", task=task_id, peer=peer_id, error=result.error)
-        raise TaskFailed(task_id, peer_id, result.error)
+        raise fail(TaskFailed(task_id, peer_id, result.error))
 
     if lost and lost == len(tried):
-        raise TaskLost(f"task {task_id}: all {lost} peers tried stopped answering")
+        raise fail(TaskLost(f"task {task_id}: all {lost} peers tried stopped answering"))
     if tried:
-        raise NoPeerAvailable(f"task {task_id}: no peer accepted it after {len(tried)} tries")
-    raise NoPeerAvailable(f"task {task_id}: no fresh peer load reports yet; "
-                          "wait for gossip or check the mesh")
+        raise fail(NoPeerAvailable(f"task {task_id}: no peer accepted it after {len(tried)} tries"))
+    raise fail(NoPeerAvailable(f"task {task_id}: no fresh peer load reports yet; "
+                               "wait for gossip or check the mesh"))
