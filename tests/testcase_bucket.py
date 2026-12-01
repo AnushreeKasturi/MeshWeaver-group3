@@ -1,4 +1,3 @@
-import time
 
 from meshweaver.dht.bucket import KBucket, K
 
@@ -88,8 +87,7 @@ def test_new_bucket_is_not_idle():
 def test_bucket_becomes_idle():
     bucket = KBucket()
 
-    # Use monotonic time because bucket.py uses time.monotonic().
-    bucket.last_refreshed = time.monotonic() - 120
+    bucket.last_refreshed -= 120
 
     assert bucket.is_idle(60) is True
 
@@ -103,11 +101,15 @@ def test_recently_refreshed_bucket_is_not_idle():
 
 
 def test_mark_refreshed_updates_timestamp():
+    """Check that mark_refreshed updates the timestamp."""
+
     bucket = KBucket()
+
+    # Move the previous timestamp backwards by 10 seconds.
+    bucket.last_refreshed -= 10
 
     old_timestamp = bucket.last_refreshed
 
-    time.sleep(0.01)
     bucket.mark_refreshed()
 
     assert bucket.last_refreshed > old_timestamp
