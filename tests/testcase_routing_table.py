@@ -1,6 +1,8 @@
+
 import pytest
 
 from meshweaver.dht.routing_table import RoutingTable
+from meshweaver.dht.node_id import get_bucket_index
 
 
 # -------------------------------------------------
@@ -129,6 +131,10 @@ def test_remove_peer_does_not_remove_other_peers():
 def test_get_idle_buckets(monkeypatch):
     table = RoutingTable(100)
 
+    # Add peers to buckets 2 and 10.
+    table.add_peer(100 ^ (1 << 2))
+    table.add_peer(100 ^ (1 << 10))
+
     # Simulate buckets 2 and 10 being idle.
     for index, bucket in enumerate(table.buckets):
         monkeypatch.setattr(
@@ -179,16 +185,11 @@ def test_mark_invalid_bucket_refreshed():
 # -------------------------------------------------
 
 def test_get_bucket_index_for_peer():
-    table = RoutingTable(100)
-
-    index = table.get_bucket_index(200)
+    index = get_bucket_index(100, 200)
 
     assert index >= 0
     assert index < 160
 
 
 def test_get_bucket_index_for_local_node():
-    table = RoutingTable(100)
-
-    assert table.get_bucket_index(100) == -1
-
+    assert get_bucket_index(100, 100) == -1
