@@ -310,6 +310,10 @@ class StatusReply(Payload):
     uptime: float
     peers: int
     modules: dict = field(default_factory=dict)  # module name -> module.status()
+    pid: int = 0                                 # OS process ID (to kill a node in a demo)
+    peer_list: list = field(default_factory=list)  # [{"node_id", "host", "port"}, ...]
+    loads: dict = field(default_factory=dict)    # node_id -> {"cpu", "ram", "age"} from gossip
+    tasks: list = field(default_factory=list)    # most recent tasks this node submitted
 
 
 @dataclass

@@ -56,6 +56,8 @@ class NodeConfig:
     k: int = 20                          # k-bucket size and FIND_NODE reply size
     peer_refresh_interval: float = 2.0   # seconds between peer pings
     peer_max_misses: int = 3             # missed pings before a peer is dropped
+    peer_liveness_interval: float = 2.0  # seconds between liveness pings to every peer
+    bucket_idle_seconds: float = 60.0    # refresh a non-empty bucket idle this long
 
     # Optional multicast discovery (member C). Off by default; when on it runs
     # alongside seed bootstrap, so nodes on one LAN find each other with no
@@ -91,6 +93,7 @@ class NodeConfig:
             raise ValueError(f"port out of range: {self.port}")
         positive = (
             "max_message_size", "rpc_timeout", "k", "peer_refresh_interval",
+            "peer_liveness_interval", "bucket_idle_seconds",
             "peer_max_misses", "gossip_interval", "gossip_fanout", "stale_after",
             "heartbeat_interval", "heartbeat_max_misses", "task_timeout", "task_max_attempts",
             "shutdown_timeout", "multicast_interval",

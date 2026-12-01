@@ -64,9 +64,10 @@ MeshWeaver-group3/
 │   ├── config.py        # A: ports, intervals, timeouts
 │   ├── logs.py          # A: structured event logging
 │   ├── submit.py        # A: task path: route, offer, send, re-route on failure
+│   ├── cli.py           # A: `meshweaver start` / `submit` / `dashboard`
+│   ├── dashboard.py     # A: live rich dashboard
+│   ├── examples.py      # A: demo tasks (Monte Carlo pi, slow_square, ...)
 │   ├── transport.py     # A: Transport interface + minimal UDP (until B's net/ lands)
-│   ├── cli.py           # A: `meshweaver start` / `submit` (Week 4)
-│   ├── dashboard.py     # A: live rich dashboard (Week 4)
 │   ├── net/             # B: UDP/TCP transport, TLS
 │   ├── dht/             # C: node IDs, k-buckets, RPCs, iterative lookup, bootstrap
 │   ├── scheduler/       # D: least-loaded routing (Week 3)
@@ -95,9 +96,24 @@ cd MeshWeaver-group3
 python -m venv .venv
 .venv\Scripts\activate            # Windows
 # source .venv/bin/activate       # Linux / macOS
-pip install -r requirements.txt
-python -m pytest                  # run all tests
+pip install .                     # installs the `meshweaver` command
+pip install pytest && python -m pytest   # run all tests
 ```
+
+### The `meshweaver` command
+
+| Command | What it does |
+|---|---|
+| `meshweaver start --name node-0 --port 9000` | Run one node (DHT, gossip, tasks) until Ctrl+C |
+| `meshweaver start --name node-1 --port 9001 --seed 127.0.0.1:9000` | Run a node that joins through a seed (`--multicast` to find the mesh without one) |
+| `meshweaver submit --seed 127.0.0.1:9000 meshweaver.examples:estimate_pi 200000` | Run a function on the least-loaded peer and print the result and which node ran it |
+| `meshweaver submit ... meshweaver.examples:slow_square 7 --repeat 10 --parallel` | Submit a burst of tasks; they spread across idle peers |
+| `meshweaver dashboard --seed 127.0.0.1:9000` | Live view of every node's peers, CPU, RAM, PID and every task's state |
+
+`python -m meshweaver ...` works the same without installing. Task arguments
+are Python literals (`7`, `2.5`, `"text"`); `key=value` gives a keyword
+argument. Example tasks are in `meshweaver/examples.py`: `estimate_pi`,
+`slow_square`, `gradient_descent`, `fail`.
 
 ### Run a mesh
 
@@ -107,12 +123,26 @@ python scripts/launch_mesh.py --nodes 20 --base-port 9100 --log-json
 python scripts/launch_mesh.py --multicast           # no seed addresses: multicast discovery
 ```
 
-Each node runs member C's DHT and member D's gossip. The launcher prints every
-node's DHT peer count and the gossip load reports it holds until every node
-knows all the others, e.g. `Mesh formed in 2.0s: every node knows all 9 others.`
-Logs are in `logs/node-<i>.log`. Ctrl+C stops every node.
+Each node runs member C's DHT, member D's gossip and member E's task executor.
+The launcher prints every node's DHT peer count and the gossip load reports it
+holds until every node knows all the others, e.g. `Mesh formed in 2.0s: every
+node knows all 9 others.` Logs are in `logs/node-<i>.log`. Ctrl+C stops every node.
 
-### Run a task on the mesh
+### Demo: tasks re-routed when a node is killed
+
+See [docs/demo.md](docs/demo.md) for the step-by-step Mid and Final Review demos.
+
+```bash
+python scripts/launch_mesh.py                                   # terminal 1
+meshweaver dashboard --seed 127.0.0.1:9000                      # terminal 2
+meshweaver submit --seed 127.0.0.1:9000 --keep --parallel --repeat 6 meshweaver.examples:slow_square 7 seconds=8   # terminal 3
+taskkill /F /PID <pid of a worker from the dashboard>           # terminal 4 (kill -9 on Linux)
+```
+
+The dashboard marks the killed node DOWN, and its task is re-routed to another
+node and finishes (`attempts` becomes 2).
+
+### Run a task from Python
 
 ```python
 result = await node.submit(estimate_pi, 50_000)   # runs on the least-loaded peer
@@ -121,13 +151,6 @@ result = await node.submit(estimate_pi, 50_000)   # runs on the least-loaded pee
 The task is packaged with member E's serializer, routed with member D's
 router and offer handshake, sent to a peer the DHT knows, run by member E's
 executor, and re-routed to the next best peer if the worker dies.
-
-### Run a single node
-
-```bash
-python -m meshweaver.node --name node-0 --port 9000
-python -m meshweaver.node --name node-1 --port 9001 --seed 127.0.0.1:9000
-```
 
 Any setting can also come from a JSON file (`--config node.json`) or an
 environment variable such as `MESHWEAVER_GOSSIP_INTERVAL=5`. See
@@ -217,14 +240,14 @@ Commit small, working pieces every day.
 
 ## Progress
 
-_Last checked: 25 Nov 2026 (end of Week 3). ✅ done · 🟡 partial · ⬜ not started_
+_Last checked: 1 Dec 2026 (Week 4). ✅ done · 🟡 partial · ⬜ not started_
 
 | Week | A (`member-a`) | B (`member-b`) | C (`member-c`) | D (`member-d`) | E (`member-e`) |
 |---|---|---|---|---|---|
 | 1 | ✅ Protocol, dispatcher, architecture doc, skeleton | ⬜ No commits | ✅ Node IDs, XOR distance, k-buckets, routing table | ✅ Load collector, gossip message format | ⬜ No commits |
 | 2 | ✅ Node runtime, config, structured logging, 10-node launcher, multicast settings, branches merged into `main` | ⬜ | ✅ PING / STORE / FIND_NODE / FIND_VALUE, iterative lookup (α = 3), seed bootstrap; multicast bootstrap in progress | ✅ `GossipModule`: load to 3 nearest every 5 s, peer load store, 15 s staleness | ⬜ |
 | 3 | ✅ End-to-end task path (`submit.py`), DHT + gossip + tasks wired in, integration tests incl. a worker killed mid-task | ⬜ | 🟡 Seed retry; dead-peer removal, bucket refresh and task records not wired yet | 🟡 Router and offer handshake written; handshake not yet a module | 🟡 Serializer, executor, `Tasks` module; no process pool, timeouts or heartbeats yet |
-| 4 | ⬜ | ⬜ | ⬜ | ⬜ | ⬜ |
+| 4 | ✅ `meshweaver start` / `submit` / `dashboard`, live dashboard, `pyproject.toml`, demo script, report outline | ⬜ | ⬜ | ⬜ | ⬜ |
 
 ### `main` branch
 

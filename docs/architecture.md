@@ -225,6 +225,26 @@ state, uptime, peer count and every module's `status()`. No module handles it,
 so asking a node for its status never makes the asker its peer. The launcher
 uses it now and the Week 4 dashboard will too.
 
+### Command line and dashboard (`cli.py`, `dashboard.py`)
+
+`pip install .` (from `pyproject.toml`) installs the `meshweaver` command:
+
+- `meshweaver start` runs one node (same flags as `python -m meshweaver.node`).
+- `meshweaver submit --seed HOST:PORT module:function args...` joins as a
+  client with the DHT and a listen-only gossip module (it keeps a load table
+  but never advertises its own load, so it is never picked as a worker, and it
+  has no tasks module). Gossip only reaches each node's 3 nearest peers, so the
+  client also pulls the load reports its peers hold from their `STATUS`
+  replies before routing.
+- `meshweaver dashboard --seed HOST:PORT` discovers the mesh by following
+  each node's `STATUS` peer list and redraws once a second: every node's
+  address, PID, uptime, peers, CPU and free RAM (the freshest gossip report
+  about it), and every task's state from the node that submitted it. A node
+  that stops answering stays listed as DOWN.
+
+`StatusReply` therefore also carries `pid`, `peer_list`, `loads` (the fresh
+reports the node holds) and `tasks` (the last 20 it submitted).
+
 ### Task path (`meshweaver/submit.py`)
 
 `await node.submit(func, *args)` runs a function on the least-loaded peer and
@@ -243,6 +263,10 @@ it and which peers were tried. The steps, and whose code does each one:
 5. No result in time (the worker died): re-route to the next best peer, up to
    `task_max_attempts` peers. A task that raises an exception is reported as
    `TaskFailed` and not re-routed.
+
+Concurrent submissions from one node skip peers already running one of its
+tasks while another peer is free, because load reports only refresh every
+`gossip_interval` and a burst would otherwise all pick the same peer.
 
 Events logged: `task.submit`, `task.assign`, `task.rejected`, `task.reroute`,
 `task.done`, `task.failed`. Once E's heartbeats land they will detect a dead

@@ -27,6 +27,7 @@ import asyncio
 import hashlib
 import os
 import time
+from collections import OrderedDict
 from typing import Any, Awaitable, Callable, Iterable, Optional, Sequence
 
 from .config import NodeConfig, load_config, parse_address
@@ -110,6 +111,8 @@ class Node:
         self._stopped = asyncio.Event()
         self.state = "created"
         self.started_at: Optional[float] = None
+        # Tasks this node submitted, oldest first: task_id -> state dict.
+        self.tasks: "OrderedDict[str, dict]" = OrderedDict()
 
     # -- lookup -------------------------------------------------------------
 
@@ -239,6 +242,31 @@ class Node:
                 return list(peer_list())
         return []
 
+    def peer_loads(self) -> dict:
+        """Fresh load reports this node holds, from the module that provides
+        ``get_peer_loads()`` (gossip): node_id -> {cpu, ram, age}."""
+        now = time.time()
+        for module in self.modules:
+            get_loads = getattr(module, "get_peer_loads", None)
+            if callable(get_loads):
+                return {node_id: {"cpu": load.cpu_usage, "ram": load.free_ram_gb,
+                                  "age": round(now - load.timestamp, 1)}
+                        for node_id, load in get_loads().items()}
+        return {}
+
+    MAX_TRACKED_TASKS = 50
+
+    def record_task(self, task_id: str, **fields: Any) -> dict:
+        """Create or update this node's record of a task it submitted."""
+        rec = self.tasks.get(task_id)
+        if rec is None:
+            rec = {"task_id": task_id, "submitted": time.time()}
+            self.tasks[task_id] = rec
+            while len(self.tasks) > self.MAX_TRACKED_TASKS:
+                self.tasks.popitem(last=False)
+        rec.update(fields, updated=time.time())
+        return rec
+
     def status(self) -> dict:
         return {
             "name": self.name,
@@ -248,13 +276,20 @@ class Node:
             "uptime": round(time.time() - self.started_at, 1) if self.started_at else 0.0,
             "peers": len(self.peers()),
             "modules": {m.name: m.status() for m in self.modules},
+            "pid": os.getpid(),
+            "peer_list": [{"node_id": p.node_id, "host": p.address[0], "port": p.address[1]}
+                          for p in self.peers()],
+            "loads": self.peer_loads(),
+            "tasks": list(self.tasks.values())[-20:],
         }
 
     def _on_status(self, msg: Message, addr: Address) -> Message:
         st = self.status()
         return msg.reply(MessageType.STATUS_REPLY, self.id_hex, StatusReply(
             name=st["name"], node_id=st["id"], state=st["state"],
-            uptime=st["uptime"], peers=st["peers"], modules=st["modules"]))
+            uptime=st["uptime"], peers=st["peers"], modules=st["modules"],
+            pid=st["pid"], peer_list=st["peer_list"], loads=st["loads"],
+            tasks=st["tasks"]))
 
 
 def _default_transport(node: Node) -> Transport:
