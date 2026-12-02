@@ -68,9 +68,12 @@ def select_best_peer(peer_loads, stale_after=15.0, now=None):
     return eligible_peers[0][2]
 
 
-def select_best_peer_from_store(peer_store):
+
+def select_best_peer_from_store(peer_store, now=None):
     """Select the best peer using the existing PeerLoadStore."""
 
     fresh_peers = peer_store.get_fresh_peers()
 
-    return select_best_peer(fresh_peers)
+    return select_best_peer(fresh_peers.values(), now=now)
+
+    
