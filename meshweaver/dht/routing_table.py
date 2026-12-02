@@ -1,4 +1,3 @@
-
 from .bucket import KBucket
 from .node_id import get_bucket_index
 
@@ -6,6 +5,7 @@ ID_BITS = 160
 
 
 class RoutingTable:
+    """Manage the Kademlia routing table."""
 
     def __init__(self, local_node_id):
         self.local_node_id = local_node_id
@@ -75,6 +75,24 @@ class RoutingTable:
 
         return len(self.get_all_peers())
 
+    def get_idle_buckets(self, idle_seconds):
+        """Return only non-empty buckets that have been idle."""
+
+        return [
+            index
+            for index, bucket in enumerate(self.buckets)
+            if bucket.size() > 0
+            and bucket.is_idle(idle_seconds)
+        ]
+
+    def mark_bucket_refreshed(self, index):
+        """Update the refresh timestamp of a bucket."""
+
+        if not 0 <= index < ID_BITS:
+            raise IndexError("Invalid bucket index")
+
+        self.buckets[index].mark_refreshed()
+
 
 if __name__ == "__main__":
 
@@ -110,6 +128,4 @@ if __name__ == "__main__":
     print("\nTotal Peers:", table.get_peer_count())
 
     print("\n========== Execution Completed ==========")
-
-
 

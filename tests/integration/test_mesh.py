@@ -15,7 +15,7 @@ from meshweaver.protocol import Message, MessageType, Status
 
 ROOT = Path(__file__).resolve().parents[2]
 
-FAST = dict(port=0, rpc_timeout=0.3, peer_refresh_interval=0.2,
+FAST = dict(port=0, rpc_timeout=0.3, peer_refresh_interval=0.2, peer_liveness_interval=0.2,
             gossip_interval=0.3, stale_after=1.0)
 
 
@@ -119,8 +119,6 @@ def test_stopped_nodes_load_goes_stale_everywhere():
     asyncio.run(go())
 
 
-@pytest.mark.xfail(reason="member C's Week 3 task: drop peers that stop replying",
-                   strict=False)
 def test_stopped_node_is_removed_from_peer_tables():
     async def go():
         nodes = await start_mesh(5)
