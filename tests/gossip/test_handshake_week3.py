@@ -5,7 +5,7 @@ import unittest
 from unittest.mock import MagicMock, patch
 from types import SimpleNamespace
 
-from meshweaver.gossip.handshake import (
+from gossip.handshake import (
     create_task_offer,
     TaskOfferHandler,
 )
@@ -19,7 +19,7 @@ from meshweaver.protocol import (
 
 class TestTaskOffer(unittest.TestCase):
 
-    @patch("meshweaver.gossip.handshake.Message.create")
+    @patch("gossip.handshake.Message.create")
     def test_create_task_offer(self, mock_create):
         mock_create.return_value = "offer_message"
 
@@ -61,6 +61,8 @@ class TestTaskOfferHandler(unittest.IsolatedAsyncioTestCase):
             ("127.0.0.1", 8000),
         )
 
+        self.message.reply.assert_called_once()
+
         args = self.message.reply.call_args.args
 
         self.assertEqual(
@@ -88,6 +90,7 @@ class TestTaskOfferHandler(unittest.IsolatedAsyncioTestCase):
 
         reply = self.message.reply.call_args.args[2]
 
+        self.assertIsInstance(reply, TaskOfferReply)
         self.assertFalse(reply.accepted)
         self.assertEqual(reply.task_id, "TASK101")
         self.assertEqual(
