@@ -5,7 +5,7 @@ import unittest
 from unittest.mock import MagicMock
 from types import SimpleNamespace
 
-from meshweaver.gossip.router import (
+from gossip.router import (
     select_best_peer,
     select_best_peer_from_store,
 )
@@ -33,7 +33,6 @@ class TestSelectBestPeer(unittest.TestCase):
         ]
 
         result = select_best_peer(peers, now=self.now)
-
         self.assertEqual(result["node_id"], "NODE_B")
 
     def test_select_peer_with_higher_ram_when_cpu_is_equal(self):
@@ -53,7 +52,6 @@ class TestSelectBestPeer(unittest.TestCase):
         ]
 
         result = select_best_peer(peers, now=self.now)
-
         self.assertEqual(result["node_id"], "NODE_B")
 
     def test_skip_stale_peer(self):
@@ -73,7 +71,6 @@ class TestSelectBestPeer(unittest.TestCase):
         ]
 
         result = select_best_peer(peers, now=self.now)
-
         self.assertEqual(result["node_id"], "NODE_B")
 
     def test_return_none_when_all_peers_are_stale(self):
@@ -87,7 +84,6 @@ class TestSelectBestPeer(unittest.TestCase):
         ]
 
         result = select_best_peer(peers, now=self.now)
-
         self.assertIsNone(result)
 
     def test_skip_invalid_cpu_usage(self):
@@ -107,7 +103,6 @@ class TestSelectBestPeer(unittest.TestCase):
         ]
 
         result = select_best_peer(peers, now=self.now)
-
         self.assertEqual(result["node_id"], "NODE_B")
 
     def test_skip_peer_with_negative_ram(self):
@@ -127,7 +122,6 @@ class TestSelectBestPeer(unittest.TestCase):
         ]
 
         result = select_best_peer(peers, now=self.now)
-
         self.assertEqual(result["node_id"], "NODE_B")
 
     def test_skip_peer_with_empty_node_id(self):
@@ -147,12 +141,10 @@ class TestSelectBestPeer(unittest.TestCase):
         ]
 
         result = select_best_peer(peers, now=self.now)
-
         self.assertEqual(result["node_id"], "NODE_B")
 
     def test_return_none_for_empty_peer_list(self):
         result = select_best_peer([], now=self.now)
-
         self.assertIsNone(result)
 
     def test_support_object_peer_records(self):
@@ -172,7 +164,6 @@ class TestSelectBestPeer(unittest.TestCase):
         ]
 
         result = select_best_peer(peers, now=self.now)
-
         self.assertEqual(result.node_id, "NODE_B")
 
     def test_skip_peer_with_missing_fields(self):
@@ -191,7 +182,6 @@ class TestSelectBestPeer(unittest.TestCase):
         ]
 
         result = select_best_peer(peers, now=self.now)
-
         self.assertEqual(result["node_id"], "NODE_B")
 
     def test_skip_future_timestamp(self):
@@ -211,7 +201,6 @@ class TestSelectBestPeer(unittest.TestCase):
         ]
 
         result = select_best_peer(peers, now=self.now)
-
         self.assertEqual(result["node_id"], "NODE_B")
 
 
@@ -220,20 +209,20 @@ class TestSelectBestPeerFromStore(unittest.TestCase):
     def test_select_best_peer_from_store(self):
         peer_store = MagicMock()
 
-        peer_store.get_fresh_peers.return_value = [
-            {
+        peer_store.get_fresh_peers.return_value = {
+            "NODE_A": {
                 "node_id": "NODE_A",
                 "cpu_usage": 50,
                 "free_ram_gb": 4,
                 "timestamp": 995,
             },
-            {
+            "NODE_B": {
                 "node_id": "NODE_B",
                 "cpu_usage": 20,
                 "free_ram_gb": 3,
                 "timestamp": 995,
             },
-        ]
+        }
 
         result = select_best_peer_from_store(peer_store)
 
@@ -242,7 +231,7 @@ class TestSelectBestPeerFromStore(unittest.TestCase):
 
     def test_return_none_when_store_is_empty(self):
         peer_store = MagicMock()
-        peer_store.get_fresh_peers.return_value = []
+        peer_store.get_fresh_peers.return_value = {}
 
         result = select_best_peer_from_store(peer_store)
 
