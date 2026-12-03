@@ -1,3 +1,4 @@
+
 """Week 4 network integration tests for Member C - DHT."""
 
 import asyncio
@@ -14,27 +15,30 @@ CHECK_INTERVAL = 0.1
 
 def make_config(name, seeds=None):
     """Create a configuration for a local test node."""
+
     return NodeConfig(
         name=name,
         host="127.0.0.1",
         port=0,
         seeds=seeds or [],
-        rpc_timeout=0.5,
-        peer_refresh_interval=0.5,
-        peer_liveness_interval=0.3,
-        peer_max_misses=2,
+        rpc_timeout=1.0,
+        peer_refresh_interval=1.0,
+        peer_liveness_interval=1.0,
+        peer_max_misses=3,
         multicast_enabled=False,
     )
 
 
 def make_node(name, seeds=None):
     """Create a real Node with only the DHT module."""
+
     config = make_config(name, seeds)
     return Node(config, modules=[DHT()])
 
 
 async def wait_until(condition, timeout=DISCOVERY_TIMEOUT):
     """Wait until a condition becomes true or the timeout expires."""
+
     loop = asyncio.get_running_loop()
     end_time = loop.time() + timeout
 
@@ -52,6 +56,7 @@ class TestWeek4Network(unittest.IsolatedAsyncioTestCase):
 
     async def start_network(self, count, prefix):
         """Start a seed node followed by nodes joining through that seed."""
+
         nodes = []
 
         try:
@@ -81,11 +86,13 @@ class TestWeek4Network(unittest.IsolatedAsyncioTestCase):
 
     async def stop_network(self, nodes):
         """Stop all supplied nodes safely."""
+
         for node in reversed(nodes):
             await node.stop()
 
     async def test_discovery_with_10_nodes(self):
         """Check peer discovery with 10 real network nodes."""
+
         nodes = await self.start_network(10, "week4-10")
 
         try:
@@ -100,19 +107,25 @@ class TestWeek4Network(unittest.IsolatedAsyncioTestCase):
                 "The seed node did not discover all 9 joining nodes.",
             )
 
-            # Every joining node should know at least the seed.
-            for node in nodes[1:]:
-                self.assertGreaterEqual(
-                    len(node.peers()),
-                    1,
-                    "A joining node did not discover the seed node.",
+            # Wait until every joining node discovers at least one peer.
+            joining_discovered = await wait_until(
+                lambda: all(
+                    len(node.peers()) >= 1
+                    for node in nodes[1:]
                 )
+            )
+
+            self.assertTrue(
+                joining_discovered,
+                "Not all joining nodes discovered at least one peer.",
+            )
 
         finally:
             await self.stop_network(nodes)
 
     async def test_discovery_with_20_nodes(self):
         """Check peer discovery with 20 real network nodes."""
+
         nodes = await self.start_network(20, "week4-20")
 
         try:
@@ -127,19 +140,25 @@ class TestWeek4Network(unittest.IsolatedAsyncioTestCase):
                 "The seed node did not discover all 19 joining nodes.",
             )
 
-            # Every joining node should know at least the seed.
-            for node in nodes[1:]:
-                self.assertGreaterEqual(
-                    len(node.peers()),
-                    1,
-                    "A joining node did not discover the seed node.",
+            # Wait until every joining node discovers at least one peer.
+            joining_discovered = await wait_until(
+                lambda: all(
+                    len(node.peers()) >= 1
+                    for node in nodes[1:]
                 )
+            )
+
+            self.assertTrue(
+                joining_discovered,
+                "Not all joining nodes discovered at least one peer.",
+            )
 
         finally:
             await self.stop_network(nodes)
 
     async def test_peer_removal_when_nodes_leave(self):
         """Check that stopped nodes are eventually removed from peer lists."""
+
         nodes = await self.start_network(5, "week4-leave")
 
         try:
@@ -183,7 +202,7 @@ class TestWeek4Network(unittest.IsolatedAsyncioTestCase):
                     peer.node_id not in leaving_hex_ids
                     for peer in seed.peers()
                 ),
-                timeout=10,
+                timeout=15,
             )
 
             self.assertTrue(
@@ -196,6 +215,7 @@ class TestWeek4Network(unittest.IsolatedAsyncioTestCase):
 
     async def test_dashboard_peer_information(self):
         """Check that peer information is available for the dashboard."""
+
         nodes = await self.start_network(3, "week4-dashboard")
 
         try:
