@@ -40,6 +40,9 @@ class FakeNode:
             port=9000,
         )
 
+        # Actual address assigned to this mocked node.
+        self.address = ("127.0.0.1", 9000)
+
     async def request(
         self,
         address,
@@ -93,6 +96,10 @@ def test_request_ping_success():
     assert len(dht.node.calls) == 1
     assert dht.node.calls[0][0] == ("127.0.0.1", 9001)
     assert dht.node.calls[0][1] == MessageType.PING
+
+    # Verify that PING advertises the actual node port.
+    sent_payload = dht.node.calls[0][2]
+    assert sent_payload.port == 9000
 
 
 def test_request_ping_failure():
@@ -360,3 +367,4 @@ def test_request_find_task_record():
     assert result["task_id"] == "task-001"
     assert result["assigned_node"] == "node-abc"
     assert result["status"] == "completed"
+
