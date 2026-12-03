@@ -101,8 +101,6 @@ provides the UDP transport the system currently uses._
 
 ## 4. DHT and peer discovery (Member C: Marimganti Lakshmi Sahana)
 
-## 4. DHT and peer discovery (Member C: Marimganti Lakshmi Sahana)
-
 ### 4.1 What the module does
 
 The Distributed Hash Table (DHT) enables MeshWeaver nodes to discover one another without depending on a central server. It maintains peer information and supports peer lookup, value storage and retrieval. It also implements task-record management functions (`store_task_record`, `get_task_record`, and `update_task_status`) to store, retrieve and update task information. These functions have been implemented and tested, but are not yet called by the actual task execution path.
@@ -186,6 +184,7 @@ _To be written by member E._
   `task_timeout` (member E's Week 2–3 work).
 - Writing task records into the DHT so a task's state survives the failure
   of the node that submitted it (member C's task records are ready for this).
+  
 ## 9. Conclusion
 
 _To be written together after the Final Review._
