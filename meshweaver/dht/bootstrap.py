@@ -28,7 +28,7 @@ async def bootstrap(dht):
             response = await dht.node.request(
                 (host, port),
                 MessageType.PING,
-                Ping(port=dht.node.config.port),
+                Ping(port=dht.node.address[1]),
                 timeout=dht.node.config.rpc_timeout,
             )
 
@@ -335,7 +335,7 @@ async def refresh_loop(dht):
                         response = await dht.node.request(
                             (host, port),
                             MessageType.PING,
-                            Ping(port=dht.node.config.port),
+                            Ping(port=dht.node.address[1]),
                             timeout=dht.node.config.rpc_timeout,
                         )
 
