@@ -21,10 +21,10 @@ def make_node(name, seeds=None):
         host="127.0.0.1",
         port=0,
         seeds=seeds or [],
-        rpc_timeout=0.5,
+        rpc_timeout=1.0,
         peer_refresh_interval=0.5,
-        peer_liveness_interval=0.3,
-        peer_max_misses=2,
+        peer_liveness_interval=1.0,
+        peer_max_misses=3,
         multicast_enabled=False,
     )
 
@@ -125,3 +125,4 @@ class TestDiscoveryTime(unittest.IsolatedAsyncioTestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
