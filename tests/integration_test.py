@@ -65,7 +65,10 @@ class TestDHTWeek3Integration(unittest.IsolatedAsyncioTestCase):
         self.assertTrue(result)
 
         # Confirm the local node advertises its actual address port.
-        sent_payload = self.dht.node.request.call_args.args[1]
+        call_args = self.dht.node.request.call_args
+        sent_payload = call_args.args[2]
+
+        self.assertIsInstance(sent_payload, Ping)
         self.assertEqual(sent_payload.port, 8000)
 
     async def test_request_ping_failure(self):
