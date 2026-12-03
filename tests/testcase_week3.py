@@ -1,3 +1,4 @@
+
 """Unit and integration tests for Member C - DHT Week 3."""
 
 import asyncio
@@ -616,7 +617,18 @@ def test_multicast_ignores_own_announcement(monkeypatch):
         )
 
         try:
-            await asyncio.sleep(0.5)
+            loop = asyncio.get_running_loop()
+            deadline = loop.time() + 5.0
+
+            while dht._multicast_socket is None:
+                if loop.time() >= deadline:
+                    raise AssertionError(
+                        "Multicast socket did not become ready"
+                    )
+                await asyncio.sleep(0.01)
+
+            # Allow the node to receive its own multicast announcement.
+            await asyncio.sleep(0.3)
 
             assert dht.routing_table.get_peer_count() == 0
 
@@ -669,8 +681,18 @@ def test_multicast_ignores_invalid_announcement(
         )
 
         try:
-            await asyncio.sleep(0.3)
+            loop = asyncio.get_running_loop()
+            deadline = loop.time() + 5.0
 
+            # Wait until the socket has joined the multicast group.
+            while dht._multicast_socket is None:
+                if loop.time() >= deadline:
+                    raise AssertionError(
+                        "Multicast socket did not become ready"
+                    )
+                await asyncio.sleep(0.01)
+
+            # Send the test packet to the multicast group.
             sender.sendto(
                 announcement,
                 (
@@ -679,7 +701,13 @@ def test_multicast_ignores_invalid_announcement(
                 ),
             )
 
-            await asyncio.sleep(0.5)
+            # Wait until the invalid packet is processed.
+            while not dht.log.warning.called:
+                if loop.time() >= deadline:
+                    raise AssertionError(
+                        "Invalid multicast announcement was not processed"
+                    )
+                await asyncio.sleep(0.01)
 
             assert not task.done()
             assert dht.routing_table.get_peer_count() == 0
@@ -717,13 +745,15 @@ def test_multicast_socket_closed_after_stop(monkeypatch):
         )
 
         try:
-            for _ in range(30):
-                if dht._multicast_socket is not None:
-                    break
+            loop = asyncio.get_running_loop()
+            deadline = loop.time() + 5.0
 
-                await asyncio.sleep(0.1)
-
-            assert dht._multicast_socket is not None
+            while dht._multicast_socket is None:
+                if loop.time() >= deadline:
+                    raise AssertionError(
+                        "Multicast socket did not become ready"
+                    )
+                await asyncio.sleep(0.01)
 
             await dht.stop()
 
@@ -737,6 +767,7 @@ def test_multicast_socket_closed_after_stop(monkeypatch):
                 task,
                 return_exceptions=True,
             )
+
 
     asyncio.run(run_test())
 
