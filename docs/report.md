@@ -101,9 +101,11 @@ provides the UDP transport the system currently uses._
 
 ## 4. DHT and peer discovery (Member C: Marimganti Lakshmi Sahana)
 
+## 4. DHT and peer discovery (Member C: Marimganti Lakshmi Sahana)
+
 ### 4.1 What the module does
 
-The Distributed Hash Table (DHT) enables MeshWeaver nodes to discover one another without depending on a central server. It maintains information about other active peers and supports peer lookup, value storage and retrieval. It also stores task records using task IDs so that task information can be retrieved from the distributed network.
+The Distributed Hash Table (DHT) enables MeshWeaver nodes to discover one another without depending on a central server. It maintains peer information and supports peer lookup, value storage and retrieval. It also implements task-record management functions (`store_task_record`, `get_task_record`, and `update_task_status`) to store, retrieve and update task information. These functions have been implemented and tested, but are not yet called by the actual task execution path.
 
 ### 4.2 How it works
 
@@ -116,13 +118,15 @@ The DHT uses the Kademlia distributed hash table algorithm.
 - Bootstrap connects a new node to configured seed nodes. UDP multicast discovery can also help nodes find peers without configured seeds.
 - PING messages check peer availability. Unresponsive peers are removed after repeated failed checks.
 - Idle routing buckets are periodically refreshed to maintain useful peer information.
-- Task records are stored in the DHT using task IDs, allowing task assignment and status information to be retrieved.
+- Task-record functions support storing, retrieving and updating task status using task IDs. These functions are implemented and tested independently, but the task execution path does not currently call them.
 
 ### 4.3 How it connects to the rest of the system
 
 The DHT is integrated with the shared node runtime and message protocol developed by Member A. It uses the common message handlers and request mechanism to communicate with other nodes.
 
-The peer information maintained by the DHT is used by the gossip and task-routing modules to identify available nodes. The peer list is also exposed for the dashboard to display network information. DHT task records support the task system by maintaining task-related information in the distributed network.
+The peer information maintained by the DHT is used by the gossip and task-routing modules to identify available nodes. The peer list is also exposed for the dashboard to display network information.
+
+The task-record functions (`store_task_record`, `get_task_record`, and `update_task_status`) are implemented and tested as DHT functionality. However, the actual task execution path does not currently invoke these functions. Integration with the task path is a future improvement.
 
 ### 4.4 How it was tested
 
@@ -133,7 +137,7 @@ The DHT was tested using unit tests and integration tests.
 - Tested PING, STORE, FIND_NODE and FIND_VALUE message handling.
 - Tested seed bootstrap, UDP multicast discovery and iterative peer lookup.
 - Tested peer liveness monitoring, dead-peer removal and idle bucket refresh.
-- Tested task record storage and retrieval.
+- Tested task-record storage, retrieval and status-update functions.
 - Tested network discovery with 10-node and 20-node networks.
 
 **Week 4 discovery performance results:**
@@ -149,7 +153,8 @@ The complete automated test suite passed **254 tests in 34.65 seconds** in the G
 
 - Improve discovery performance and reliability in larger networks.
 - Test peer discovery across different machines and network conditions.
-- Improve recovery and replication of task records when nodes fail.
+- Integrate the implemented task-record functions with the actual task execution path.
+- Improve replication and recovery of task records when nodes fail.
 - Add stronger security and validation for peer communication.
 - Perform larger-scale tests with 50 or more nodes.
 
@@ -179,8 +184,8 @@ _To be written by member E._
 - Running tasks in a process pool with heartbeats, so a slow task does not
   block its node and a dead worker is detected in seconds rather than at
   `task_timeout` (member E's Week 2–3 work).
-- Replicating DHT task records across multiple nodes so task state remains available even if the node storing the record fails.
-
+- Writing task records into the DHT so a task's state survives the failure
+  of the node that submitted it (member C's task records are ready for this).
 ## 9. Conclusion
 
 _To be written together after the Final Review._
