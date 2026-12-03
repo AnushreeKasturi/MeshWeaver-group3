@@ -19,6 +19,7 @@ def make_dht(local_id, port):
     dht.node = SimpleNamespace(
         id_hex=f"node_{local_id}",
         node_id=local_id,
+        address=("127.0.0.1", port),
         config=SimpleNamespace(
             port=port,
             rpc_timeout=5,
@@ -62,6 +63,10 @@ class TestDHTWeek3Integration(unittest.IsolatedAsyncioTestCase):
         result = await request_ping(self.dht, peer_id)
 
         self.assertTrue(result)
+
+        # Confirm the local node advertises its actual address port.
+        sent_payload = self.dht.node.request.call_args.args[1]
+        self.assertEqual(sent_payload.port, 8000)
 
     async def test_request_ping_failure(self):
         peer_id = 1000 ^ (1 << 10)
