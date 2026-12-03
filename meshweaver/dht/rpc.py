@@ -29,7 +29,7 @@ async def request_ping(dht, peer_id):
         response = await dht.node.request(
             address,
             MessageType.PING,
-            Ping(port=dht.node.config.port),
+            Ping(port=dht.node.address[1]),
             timeout=dht.node.config.rpc_timeout,
         )
 
