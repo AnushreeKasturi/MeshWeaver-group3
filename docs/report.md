@@ -179,8 +179,7 @@ _To be written by member E._
 - Running tasks in a process pool with heartbeats, so a slow task does not
   block its node and a dead worker is detected in seconds rather than at
   `task_timeout` (member E's Week 2–3 work).
-- Writing task records into the DHT so a task's state survives the failure
-  of the node that submitted it (member C's task records are ready for this).
+- Replicating DHT task records across multiple nodes so task state remains available even if the node storing the record fails.
 
 ## 9. Conclusion
 
