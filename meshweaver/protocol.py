@@ -194,15 +194,20 @@ class FindNode(Payload):
 
 
 @dataclass
+
 class FindNodeReply(Payload):
-    peers: list = field(default_factory=list)  # list of PeerInfo dicts
+    peers: list = field(default_factory=list)
 
     @classmethod
     def from_peers(cls, peers: list[PeerInfo]) -> "FindNodeReply":
-        return cls(peers=[p.to_dict() for p in peers])
+        return cls(peers=peers)
 
     def peer_infos(self) -> list[PeerInfo]:
-        return [PeerInfo.from_dict(p) for p in self.peers]
+        return [
+            p if isinstance(p, PeerInfo) else PeerInfo.from_dict(p)
+            for p in self.peers
+        ]
+
 
 
 @dataclass
@@ -252,7 +257,6 @@ class TaskOfferReply(Payload):
     task_id: str
     accepted: bool
     reason: str = ""
-
 
 @dataclass
 class TaskSubmit(Payload):

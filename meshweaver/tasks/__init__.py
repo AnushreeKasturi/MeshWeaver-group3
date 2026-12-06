@@ -8,6 +8,7 @@ import time
 from .executor import execute_task_async
 from ..node import Module
 from ..protocol import MessageType, Heartbeat, TaskStatus, Message, TaskResult
+from ..security import verify_task_signature
 
 
 class Tasks(Module):
@@ -20,6 +21,11 @@ class Tasks(Module):
         self.process_pool = None
         self.heartbeat_last_seen = {}
         self.heartbeat_sequences = {}
+        self.trusted_public_keys = {}
+
+    def register_trusted_key(self, sender_id: str, public_key):
+        """Register a trusted public key for a task sender."""
+        self.trusted_public_keys[sender_id] = public_key
 
     async def stop(self) -> None:
         if self.process_pool is not None:
@@ -86,34 +92,48 @@ class Tasks(Module):
 
     async def on_task_submit(self, msg, addr):
         task = msg.parsed()
-
+        
+        public_key = self.trusted_public_keys.get(msg.sender_id)
+        
+        if public_key is None:
+            result = TaskResult(
+                task_id=task.task_id,
+                status=TaskStatus.FAILED.value,
+                error="Untrusted sender"
+            )
+            return msg.reply(MessageType.TASK_RESULT, self.node.id_hex, result)
+        if not task.signature or not verify_task_signature(
+            task, task.signature, public_key, msg.sender_id
+        ):
+            result = TaskResult(
+                task_id=task.task_id,
+                status=TaskStatus.FAILED.value,
+                error="Invalid or missing task signature"
+            )
+            return msg.reply(MessageType.TASK_RESULT, self.node.id_hex, result)
+        
         self.task_states[task.task_id] = TaskStatus.RUNNING.value
-
+        
         heartbeat_task = self.spawn(
             self._send_heartbeats(task.task_id, addr),
             name=f"heartbeat-{task.task_id}"
         )
-
+        
         try:
             result = await execute_task_async(task, self.process_pool)
-
         except Exception as e:
             result = TaskResult(
-                task_id=task.task_id,
-                status=TaskStatus.FAILED.value,
-                error=str(e)
-            )
-
+            task_id=task.task_id,
+            status=TaskStatus.FAILED.value,
+            error=str(e)
+        )
+        
         finally:
             heartbeat_task.cancel()
-
+            
         self.task_states[task.task_id] = result.status
-
+        
         if result.status == TaskStatus.DONE.value:
             self.completed_tasks.add(task.task_id)
-
-        return msg.reply(
-            MessageType.TASK_RESULT,
-            self.node.id_hex,
-            result
-        )
+            
+        return msg.reply(MessageType.TASK_RESULT, self.node.id_hex, result)
