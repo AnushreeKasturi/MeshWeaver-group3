@@ -543,8 +543,18 @@ def test_multicast_ignores_invalid_announcement(
         )
 
         try:
-            await asyncio.sleep(0.3)
+            loop = asyncio.get_running_loop()
+            deadline = loop.time() + 5.0
 
+            # Wait until the multicast socket is ready.
+            while dht._multicast_socket is None:
+                if loop.time() >= deadline:
+                    raise AssertionError(
+                        "Multicast socket did not become ready"
+                    )
+                await asyncio.sleep(0.01)
+
+            # Send the test packet to the multicast group.
             sender.sendto(
                 announcement,
                 (
@@ -553,7 +563,13 @@ def test_multicast_ignores_invalid_announcement(
                 ),
             )
 
-            await asyncio.sleep(0.5)
+            # Wait until the invalid packet is processed.
+            while not dht.log.warning.called:
+                if loop.time() >= deadline:
+                    raise AssertionError(
+                        "Invalid multicast announcement was not processed"
+                    )
+                await asyncio.sleep(0.01)
 
             assert not task.done()
             assert dht.routing_table.get_peer_count() == 0
@@ -561,6 +577,12 @@ def test_multicast_ignores_invalid_announcement(
         finally:
             sender.close()
             await dht.stop()
+            task.cancel()
+
+            await asyncio.gather(
+                task,
+                return_exceptions=True,
+            )
             task.cancel()
 
             await asyncio.gather(
