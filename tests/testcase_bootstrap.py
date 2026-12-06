@@ -1,4 +1,3 @@
-
 """Unit and integration tests for Member C - DHT Week 3."""
 
 import asyncio
@@ -20,7 +19,6 @@ from meshweaver.protocol import (
 
 
 TEST_MULTICAST_GROUP = "239.255.42.99"
-TEST_MULTICAST_PORT = 10099
 
 
 def make_dht():
@@ -42,7 +40,7 @@ def make_dht():
             peer_max_misses=3,
             multicast_enabled=True,
             multicast_group=TEST_MULTICAST_GROUP,
-            multicast_port=TEST_MULTICAST_PORT,
+            multicast_port=10099,
             multicast_interval=0.2,
             k=20,
         ),
@@ -55,7 +53,7 @@ def make_dht():
     return dht
 
 
-def make_multicast_dht(node_id, port):
+def make_multicast_dht(node_id, port, multicast_port):
     """Create a DHT instance for multicast testing."""
 
     dht = DHT()
@@ -74,7 +72,7 @@ def make_multicast_dht(node_id, port):
             peer_max_misses=3,
             multicast_enabled=True,
             multicast_group=TEST_MULTICAST_GROUP,
-            multicast_port=TEST_MULTICAST_PORT,
+            multicast_port=multicast_port,
             multicast_interval=0.2,
             k=20,
         ),
@@ -85,7 +83,6 @@ def make_multicast_dht(node_id, port):
     dht.log = MagicMock()
 
     return dht
-
 
 async def wait_for_peers(dhts, expected_count, timeout=5.0):
     """Wait until every DHT discovers the expected number of peers."""
@@ -237,12 +234,6 @@ def test_dead_peer_removed_after_three_failed_pings(monkeypatch):
             raise asyncio.CancelledError
 
     monkeypatch.setattr(
-        bootstrap_module,
-        "asyncio",
-        asyncio,
-    )
-
-    monkeypatch.setattr(
         bootstrap_module.asyncio,
         "sleep",
         fake_sleep,
@@ -342,12 +333,6 @@ def test_peer_failure_counter_resets_after_success(monkeypatch):
 
         if sleep_calls > 4:
             raise asyncio.CancelledError
-
-    monkeypatch.setattr(
-        bootstrap_module,
-        "asyncio",
-        asyncio,
-    )
 
     monkeypatch.setattr(
         bootstrap_module.asyncio,
@@ -566,8 +551,10 @@ def test_peer_can_be_readded_after_cooldown():
 def test_multicast_two_nodes_discover_each_other(monkeypatch):
     """Two nodes with no seeds discover each other using multicast."""
 
-    dht1 = make_multicast_dht(101, 9101)
-    dht2 = make_multicast_dht(102, 9102)
+    multicast_port = 10101
+
+    dht1 = make_multicast_dht(101, 9101, multicast_port)
+    dht2 = make_multicast_dht(102, 9102, multicast_port)
 
     async def fake_lookup(dht_instance, target_id):
         return []
@@ -612,7 +599,7 @@ def test_multicast_two_nodes_discover_each_other(monkeypatch):
 def test_multicast_ignores_own_announcement(monkeypatch):
     """A node must not add itself after receiving its own announcement."""
 
-    dht = make_multicast_dht(103, 9103)
+    dht = make_multicast_dht(103, 9103, 10102)
 
     async def fake_lookup(dht_instance, target_id):
         return []
@@ -639,7 +626,6 @@ def test_multicast_ignores_own_announcement(monkeypatch):
                     )
                 await asyncio.sleep(0.01)
 
-            # Allow the node to receive its own multicast announcement.
             await asyncio.sleep(0.3)
 
             assert dht.routing_table.get_peer_count() == 0
@@ -657,21 +643,25 @@ def test_multicast_ignores_own_announcement(monkeypatch):
 
 
 @pytest.mark.parametrize(
-    "announcement",
+    ("announcement", "multicast_port"),
     [
-        b"not-json",
-        json.dumps(
-            {"host": "127.0.0.1", "port": 9104}
-        ).encode(),
+        (b"not-json", 10103),
+        (
+            json.dumps(
+                {"host": "127.0.0.1", "port": 9104}
+            ).encode(),
+            10104,
+        ),
     ],
 )
 def test_multicast_ignores_invalid_announcement(
     monkeypatch,
     announcement,
+    multicast_port,
 ):
     """Malformed announcements must not crash multicast discovery."""
 
-    dht = make_multicast_dht(104, 9104)
+    dht = make_multicast_dht(104, 9104, multicast_port)
 
     async def fake_lookup(dht_instance, target_id):
         return []
@@ -696,7 +686,6 @@ def test_multicast_ignores_invalid_announcement(
             loop = asyncio.get_running_loop()
             deadline = loop.time() + 5.0
 
-            # Wait until the multicast socket is ready.
             while dht._multicast_socket is None:
                 if loop.time() >= deadline:
                     raise AssertionError(
@@ -704,16 +693,14 @@ def test_multicast_ignores_invalid_announcement(
                     )
                 await asyncio.sleep(0.01)
 
-            # Send the test packet to the multicast group.
             sender.sendto(
                 announcement,
                 (
                     TEST_MULTICAST_GROUP,
-                    TEST_MULTICAST_PORT,
+                    multicast_port,
                 ),
             )
 
-            # Wait until the invalid packet is processed.
             while not dht.log.warning.called:
                 if loop.time() >= deadline:
                     raise AssertionError(
@@ -740,7 +727,7 @@ def test_multicast_ignores_invalid_announcement(
 def test_multicast_socket_closed_after_stop(monkeypatch):
     """Stopping DHT closes its multicast socket and clears the reference."""
 
-    dht = make_multicast_dht(105, 9105)
+    dht = make_multicast_dht(105, 9105, 10105)
 
     async def fake_lookup(dht_instance, target_id):
         return []
