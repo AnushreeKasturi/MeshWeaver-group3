@@ -158,7 +158,69 @@ The complete automated test suite passed **254 tests in 34.65 seconds** in the G
 
 ## 5. Gossip and task routing (Member D: PadmaSrivalli Bathula)
 
-_To be written by member D._
+### 5.1 What the module does
+
+The Gossip and task routing module shares CPU and RAM usage information between MeshWeaver nodes and helps identify the least-loaded peer for task execution. It allows nodes to make routing decisions based on the latest available system resource information.
+
+### 5.2 How it works
+
+**Gossip-based load sharing**
+
+Each node collects its system load information, including CPU usage and available RAM. It creates a `LoadReport` containing the node ID, CPU usage, free RAM and timestamp.
+
+The Gossip module periodically sends load reports to its three nearest neighbouring peers through the DHT. The default gossip interval is 5 seconds.
+
+When a node receives a `GOSSIP_LOAD` message, it stores the information in `PeerLoadStore`. Peer records are maintained with timestamps, and stale records are removed after the configured timeout (15 seconds by default).
+
+**Load-aware peer selection**
+
+The router uses the stored peer load information to select a suitable peer for task execution.
+
+The selection process follows these rules:
+
+1. Ignore stale or invalid peer load records.
+2. Select the peer with the lowest CPU usage.
+3. If multiple peers have the same CPU usage, select the peer with the highest free RAM.
+4. Return no eligible peer if all available records are stale or invalid.
+
+The `select_best_peer()` function performs the selection, while `select_best_peer_from_store()` selects from the fresh peer records maintained by `PeerLoadStore`.
+
+**Task offer and acceptance handshake**
+
+Before assigning a task, the requesting node sends a `TASK_OFFER` message containing the task ID to the selected peer.
+
+The receiving peer checks its availability:
+- If available, it sends an acceptance reply.
+- If busy, it rejects the offer with a reason.
+
+This handshake helps prevent tasks from being assigned to unavailable peers.
+
+### 5.3 How it connects to the rest of the system
+
+The Gossip module uses the DHT module to discover connected peers and identify the nearest neighbours for load broadcasting.
+
+The shared protocol defines the `GOSSIP_LOAD`, `TASK_OFFER` and reply message types. The node runtime and dispatcher deliver incoming messages to the appropriate Gossip handlers.
+
+The router provides load-aware peer selection for the task submission flow, while the handshake checks peer availability before task assignment.
+
+### 5.4 How it was tested
+
+The Member D module was tested using unit tests for load collection, peer registration, peer load storage, gossip broadcasting, message handling, task handshake and routing.
+
+The routing tests covered:
+- Selecting the peer with the lowest CPU usage.
+- Selecting the peer with the highest free RAM when CPU usage is equal.
+- Ignoring stale peer records.
+- Handling invalid CPU and RAM values.
+- Handling empty peer lists and empty peer stores.
+- Selecting peers from `PeerLoadStore`.
+- Handling stale `PeerLoad` records.
+
+The team lead also tested the Member D branch merged with `main` and confirmed that all tests passed.
+
+### 5.5 What could be improved
+
+Future improvements include testing load-aware routing under heavier concurrent task submissions, improving routing decisions with additional resource information, and further validating task reassignment when a selected peer becomes unavailable.
 
 ## 6. Task serialization and execution (Member E: Lakshmi Amudalapalli)
 

@@ -14,10 +14,8 @@ from pathlib import Path
 
 import pytest
 
-from gossip.handshake import TaskOfferHandler
 from meshweaver.config import NodeConfig
 from meshweaver.node import Node
-from meshweaver.protocol import MessageType
 from meshweaver.submit import NoPeerAvailable, TaskError, TaskFailed, run_task
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -145,8 +143,7 @@ def test_busy_peer_rejects_the_offer_and_the_next_best_runs_it():
             set_load(me, a, cpu=5.0, ram=4.0)    # best, but busy
             set_load(me, b, cpu=20.0, ram=4.0)   # next best
             set_load(me, c, cpu=90.0, ram=4.0)
-            busy = TaskOfferHandler(a, is_busy=lambda: True)   # member D's handshake
-            a.dispatcher.register(MessageType.TASK_OFFER, busy.handle_offer)
+            a.busy = True   # member D's GossipModule rejects TASK_OFFER while busy
             out = await run_task(me, max, 3, 9)
             assert out.value == 9
             assert out.tried == [a.id_hex, b.id_hex] and out.node_id == b.id_hex

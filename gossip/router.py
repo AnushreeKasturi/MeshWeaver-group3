@@ -33,16 +33,26 @@ def select_best_peer(peer_loads, stale_after=15.0, now=None):
                 cpu_usage = float(peer["cpu_usage"])
                 free_ram_gb = float(peer["free_ram_gb"])
                 timestamp = float(peer["timestamp"])
+                age = now - timestamp
+
+                if age < 0 or age > stale_after:
+                    continue
+
             else:
                 node_id = peer.node_id
                 cpu_usage = float(peer.cpu_usage)
                 free_ram_gb = float(peer.free_ram_gb)
-                timestamp = float(peer.timestamp)
 
-            age = now - timestamp
+                # PeerLoad objects use local monotonic freshness.
+                if hasattr(peer, "is_stale"):
+                    if peer.is_stale:
+                        continue
+                else:
+                    timestamp = float(peer.timestamp)
+                    age = now - timestamp
 
-            if age < 0 or age > stale_after:
-                continue
+                    if age < 0 or age > stale_after:
+                        continue
 
             if not node_id:
                 continue
@@ -63,14 +73,19 @@ def select_best_peer(peer_loads, stale_after=15.0, now=None):
     if not eligible_peers:
         return None
 
-    eligible_peers.sort(key=lambda item: (item[0], item[1]))
+    eligible_peers.sort(
+        key=lambda item: (item[0], item[1])
+    )
 
     return eligible_peers[0][2]
 
 
-def select_best_peer_from_store(peer_store):
+def select_best_peer_from_store(peer_store, now=None):
     """Select the best peer using the existing PeerLoadStore."""
 
     fresh_peers = peer_store.get_fresh_peers()
 
-    return select_best_peer(fresh_peers)
+    return select_best_peer(
+        fresh_peers.values(),
+        now=now,
+    )

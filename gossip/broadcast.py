@@ -12,6 +12,7 @@ from meshweaver.protocol import (
 from .collector import collect_system_load
 from .peer_register import get_nearest_neighbours
 from .peer_store import PeerLoadStore
+from .handshake import TaskOfferHandler
 
 
 class GossipModule(Module):
@@ -22,13 +23,34 @@ class GossipModule(Module):
     def __init__(self):
         super().__init__()
         self.peer_store = PeerLoadStore()
+        self._task_offer_handler = None
+
+    def is_busy(self):
+        """Check whether this node is currently busy."""
+
+        return bool(getattr(self.node, "busy", False))
 
     def handlers(self):
-        """Register incoming gossip message handlers."""
+        """Register incoming gossip and task-offer handlers."""
 
         return {
             MessageType.GOSSIP_LOAD: self.on_load,
+            MessageType.TASK_OFFER: self.on_task_offer,
         }
+
+    async def on_task_offer(self, msg, addr):
+        """Handle an incoming task offer."""
+
+        if self._task_offer_handler is None:
+            self._task_offer_handler = TaskOfferHandler(
+                self.node,
+                self.is_busy,
+            )
+
+        return await self._task_offer_handler.handle_offer(
+            msg,
+            addr,
+        )
 
     async def start(self):
         """Start the background gossip process."""
@@ -77,7 +99,6 @@ class GossipModule(Module):
         )
 
         try:
-            # Week 3: Get peers from the DHT module
             dht = self.node.module("dht")
 
         except KeyError:
@@ -87,10 +108,8 @@ class GossipModule(Module):
             )
             return
 
-        # Get connected peers from DHT
         connected_peers = dht.peer_list()
 
-        # Select the nearest neighbouring peers
         nearest_peers = get_nearest_neighbours(
             self.node.node_id,
             connected_peers,
@@ -132,7 +151,6 @@ class GossipModule(Module):
             free_ram_gb=report.free_ram_gb,
         )
 
-        # Gossip is one-way, so no acknowledgement is returned.
         return None
 
     def get_peer_loads(self):

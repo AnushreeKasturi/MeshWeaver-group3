@@ -1,3 +1,4 @@
+
 """Store and manage load information received from other peers."""
 
 import time
@@ -32,14 +33,20 @@ class PeerLoadStore:
     """Maintain load reports received from other nodes."""
 
     def __init__(self, stale_after=STALE_TIMEOUT):
+        if stale_after <= 0:
+            raise ValueError("stale_after must be positive")
+
         self.peers = {}
-        self.stale_after = stale_after
+        self.stale_after = float(stale_after)
 
     def update_peer(self, message):
         """Add or update a peer using a received MeshWeaver message."""
 
         if hasattr(message, "to_dict"):
             message = message.to_dict()
+
+        if not isinstance(message, dict):
+            raise ValueError("Invalid message")
 
         if message.get("type") != "GOSSIP_LOAD":
             raise ValueError("Invalid message type")
@@ -58,15 +65,23 @@ class PeerLoadStore:
                 "Sender ID does not match LoadReport node ID"
             )
 
-        cpu_usage = float(payload["cpu_usage"])
-        free_ram_gb = float(payload["free_ram_gb"])
-        timestamp = float(payload.get("timestamp", time.time()))
+        try:
+            cpu_usage = float(payload["cpu_usage"])
+            free_ram_gb = float(payload["free_ram_gb"])
+            timestamp = float(
+                payload.get("timestamp", time.time())
+            )
+        except (KeyError, TypeError, ValueError):
+            raise ValueError("Invalid peer load values")
 
         if not 0 <= cpu_usage <= 100:
             raise ValueError("CPU usage must be between 0 and 100")
 
         if free_ram_gb < 0:
             raise ValueError("Free RAM cannot be negative")
+
+        if timestamp <= 0:
+            raise ValueError("Invalid timestamp")
 
         peer = PeerLoad(
             node_id=node_id,
