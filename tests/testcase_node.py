@@ -27,6 +27,15 @@ def make_dht(local_id=100):
     return dht
 
 
+def disable_network_lookup(dht):
+    """Keep task-record tests local without requiring real network peers."""
+
+    async def no_peers(target_id):
+        return []
+
+    dht.find_node = no_peers
+
+
 def test_dht_initialization():
     dht = DHT()
 
@@ -207,7 +216,7 @@ def test_find_node_handler():
 
     returned_peer_ids = [
         int(peer.node_id, 16)
-        for peer in message.reply_payload.peers
+        for peer in message.reply_payload.peer_infos()
     ]
 
     assert 200 in returned_peer_ids
@@ -228,6 +237,93 @@ def test_peer_list():
     peers = dht.peer_list()
 
     assert len(peers) == 1
-    assert peers[0]["node_id"] == node_id_to_hex(200)
-    assert peers[0]["address"] == ("127.0.0.1", 9001)
+    assert peers[0].node_id == node_id_to_hex(200)
+    assert peers[0].address == ("127.0.0.1", 9001)
 
+
+# -------------------------------------------------
+# WEEK 3: TASK RECORD TESTS
+# -------------------------------------------------
+
+def test_store_task_record():
+    dht = make_dht()
+    disable_network_lookup(dht)
+
+    result = asyncio.run(
+        dht.store_task_record(
+            task_id="task-001",
+            assigned_node="node-abc",
+            status="assigned",
+        )
+    )
+
+    assert result is True
+
+    expected_record = {
+        "task_id": "task-001",
+        "assigned_node": "node-abc",
+        "status": "assigned",
+    }
+
+    assert dht.data_store["task_record:task-001"] == expected_record
+
+
+def test_get_task_record():
+    dht = make_dht()
+    disable_network_lookup(dht)
+
+    expected_record = {
+        "task_id": "task-002",
+        "assigned_node": "node-xyz",
+        "status": "running",
+    }
+
+    dht.data_store["task_record:task-002"] = expected_record
+
+    result = asyncio.run(
+        dht.get_task_record("task-002")
+    )
+
+    assert result == expected_record
+    assert result["task_id"] == "task-002"
+    assert result["assigned_node"] == "node-xyz"
+    assert result["status"] == "running"
+
+
+def test_update_task_status():
+    dht = make_dht()
+    disable_network_lookup(dht)
+
+    asyncio.run(
+        dht.store_task_record(
+            task_id="task-003",
+            assigned_node="node-123",
+            status="assigned",
+        )
+    )
+
+    result = asyncio.run(
+        dht.update_task_status(
+            task_id="task-003",
+            status="completed",
+        )
+    )
+
+    assert result is True
+
+    updated_record = dht.data_store["task_record:task-003"]
+
+    assert updated_record["task_id"] == "task-003"
+    assert updated_record["assigned_node"] == "node-123"
+    assert updated_record["status"] == "completed"
+
+
+   
+   
+
+
+       
+
+  
+   
+   

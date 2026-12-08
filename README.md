@@ -32,7 +32,7 @@ A task passes through every module:
 1. **Tasks (E)** packages a Python function and its arguments with `cloudpickle`.
 2. **Scheduler (D)** picks the target node from the gossip load table, skipping
    busy and stale peers, and checks with an offer/accept handshake.
-3. **Transport (B)** carries the task over UDP/TCP (TLS in Week 4) to a peer
+3. **Transport** carries the task over UDP to a peer
    that the **DHT (C)** discovered.
 4. **Tasks (E)** runs it in a process pool on the remote node and sends
    heartbeats every 2 s, then the result.
@@ -48,9 +48,11 @@ All modules talk through one shared message format and dispatcher in
 |---|---|---|---|
 | **A**: Sai Anushree Kasturi (Team Lead) | System architect: protocol, node runtime, integration, CLI, dashboard | `protocol.py`, `node.py`, `config.py`, `cli.py`, `dashboard.py`, `scripts/`, `tests/integration/` | `member-a` |
 | **B** | Networking core and TLS security | `meshweaver/net/` | `member-b` |
-| **C** | Kademlia DHT and peer discovery | `meshweaver/dht/` | `member--c` |
-| **D** | Gossip protocol and task routing | `meshweaver/gossip/`, `meshweaver/scheduler/` | `member---d` |
-| **E** | Task serialization, execution and fault tolerance | `meshweaver/tasks/` | `member--e` |
+| **C**: Marimganti Lakshmi Sahana | Kademlia DHT and peer discovery | `meshweaver/dht/` | `member-c` |
+| **D**: PadmaSrivalli Bathula | Gossip protocol and task routing | `gossip/` (incl. `router.py`, `handshake.py`) | `member-d` |
+| **E**: Lakshmi Amudalapalli | Task serialization, execution and fault tolerance | `meshweaver/tasks/` | `member-e` |
+
+B has not been confirmed on the roster and has made no commits. The C, D and E branches were renamed on 28–29 Nov from `member--c`, `member---d` and `member--e`.
 
 ## Repository layout
 
@@ -61,18 +63,21 @@ MeshWeaver-group3/
 │   ├── node.py          # A: node runtime and Module interface
 │   ├── config.py        # A: ports, intervals, timeouts
 │   ├── logs.py          # A: structured event logging
+│   ├── submit.py        # A: task path: route, offer, send, re-route on failure
+│   ├── cli.py           # A: `meshweaver start` / `submit` / `dashboard`
+│   ├── dashboard.py     # A: live rich dashboard
+│   ├── examples.py      # A: demo tasks (Monte Carlo pi, slow_square, ...)
 │   ├── transport.py     # A: Transport interface + minimal UDP (until B's net/ lands)
-│   ├── membership.py    # A: basic peer discovery (until C's DHT lands)
-│   ├── cli.py           # A: `meshweaver start` / `submit` (Week 4)
-│   ├── dashboard.py     # A: live rich dashboard (Week 4)
 │   ├── net/             # B: UDP/TCP transport, TLS
-│   ├── dht/             # C: node IDs, k-buckets, lookups, bootstrap
-│   ├── gossip/          # D: load collector and gossip
-│   ├── scheduler/       # D: least-loaded routing
+│   ├── dht/             # C: node IDs, k-buckets, RPCs, iterative lookup, bootstrap
+│   ├── scheduler/       # D: least-loaded routing (Week 3)
 │   └── tasks/           # E: serializer, executor, heartbeats
+├── gossip/              # D: load collector, peer load store, GossipModule
 ├── tests/
-│   ├── unit/            # one test file per module
-│   └── integration/     # A: end-to-end task path
+│   ├── unit/            # A: protocol, config, logging, node runtime
+│   ├── gossip/          # D: gossip tests
+│   ├── testcase_*.py    # C: DHT tests
+│   └── integration/     # A: 10-node mesh and (Week 3) end-to-end task path
 ├── scripts/
 │   └── launch_mesh.py   # A: start 10 nodes on one machine
 ├── docs/
@@ -91,27 +96,61 @@ cd MeshWeaver-group3
 python -m venv .venv
 .venv\Scripts\activate            # Windows
 # source .venv/bin/activate       # Linux / macOS
-pip install -r requirements.txt
-python -m pytest                  # run all tests
+pip install .                     # installs the `meshweaver` command
+pip install pytest && python -m pytest   # run all tests
 ```
+
+### The `meshweaver` command
+
+| Command | What it does |
+|---|---|
+| `meshweaver start --name node-0 --port 9000` | Run one node (DHT, gossip, tasks) until Ctrl+C |
+| `meshweaver start --name node-1 --port 9001 --seed 127.0.0.1:9000` | Run a node that joins through a seed (`--multicast` to find the mesh without one) |
+| `meshweaver submit --seed 127.0.0.1:9000 meshweaver.examples:estimate_pi 200000` | Run a function on the least-loaded peer and print the result and which node ran it |
+| `meshweaver submit ... meshweaver.examples:slow_square 7 --repeat 10 --parallel` | Submit a burst of tasks; they spread across idle peers |
+| `meshweaver dashboard --seed 127.0.0.1:9000` | Live view of every node's peers, CPU, RAM, PID and every task's state |
+
+`python -m meshweaver ...` works the same without installing. Task arguments
+are Python literals (`7`, `2.5`, `"text"`); `key=value` gives a keyword
+argument. Example tasks are in `meshweaver/examples.py`: `estimate_pi`,
+`slow_square`, `gradient_descent`, `fail`.
 
 ### Run a mesh
 
 ```bash
 python scripts/launch_mesh.py                       # 10 nodes on ports 9000-9009
 python scripts/launch_mesh.py --nodes 20 --base-port 9100 --log-json
+python scripts/launch_mesh.py --multicast           # no seed addresses: multicast discovery
 ```
 
-The launcher prints each node's peer count until every node knows all the
-others, e.g. `Mesh formed in 2.0s: every node knows all 9 others.` Logs are in
-`logs/node-<i>.log`. Ctrl+C stops every node.
+Each node runs member C's DHT, member D's gossip and member E's task executor.
+The launcher prints every node's DHT peer count and the gossip load reports it
+holds until every node knows all the others, e.g. `Mesh formed in 2.0s: every
+node knows all 9 others.` Logs are in `logs/node-<i>.log`. Ctrl+C stops every node.
 
-### Run a single node
+### Demo: tasks re-routed when a node is killed
+
+See [docs/demo.md](docs/demo.md) for the step-by-step Mid and Final Review demos.
 
 ```bash
-python -m meshweaver.node --name node-0 --port 9000
-python -m meshweaver.node --name node-1 --port 9001 --seed 127.0.0.1:9000
+python scripts/launch_mesh.py                                   # terminal 1
+meshweaver dashboard --seed 127.0.0.1:9000                      # terminal 2
+meshweaver submit --seed 127.0.0.1:9000 --keep --parallel --repeat 6 meshweaver.examples:slow_square 7 seconds=8   # terminal 3
+taskkill /F /PID <pid of a worker from the dashboard>           # terminal 4 (kill -9 on Linux)
 ```
+
+The dashboard marks the killed node DOWN, and its task is re-routed to another
+node and finishes (`attempts` becomes 2).
+
+### Run a task from Python
+
+```python
+result = await node.submit(estimate_pi, 50_000)   # runs on the least-loaded peer
+```
+
+The task is packaged with member E's serializer, routed with member D's
+router and offer handshake, sent to a peer the DHT knows, run by member E's
+executor, and re-routed to the next best peer if the worker dies.
 
 Any setting can also come from a JSON file (`--config node.json`) or an
 environment variable such as `MESHWEAVER_GOSSIP_INTERVAL=5`. See
@@ -165,7 +204,7 @@ async def on_load(msg, addr):
 | Review | Window | What is checked | Demo |
 |---|---|---|---|
 | **Mid Review** | 20–27 Nov 2026 | Week 1 + Week 2 | 10-node launcher forming the mesh · two nodes pinging · every node found the others · live load tables · Monte Carlo π running remotely |
-| **Final Review** | 5–10 Dec 2026 | Week 3 + Week 4 | Dashboard while nodes are killed and tasks re-route · encrypted connection and rejected unsigned request · task skipping a busy node |
+| **Final Review** | 5–10 Dec 2026 | Week 3 + Week 4 | Dashboard while nodes are killed and tasks re-route · task skipping a busy node · DHT discovery timing (TLS and signed tasks: see [Not in this release](#not-in-this-release)) |
 
 Scoring weight: implementation 40% · GitHub commit discipline 30% · code
 quality and documentation 20% · team collaboration 10%. Each review also has a
@@ -201,45 +240,39 @@ Commit small, working pieces every day.
 
 ## Progress
 
-_Last checked: 21 Nov 2026 (Week 3). ✅ done · 🟡 partial · ⬜ not started_
+_Last checked: 8 Dec 2026 (Final Review week). ✅ done · 🟡 partial · ⬜ not started_
 
-| Week | A (`member-a`) | B (`member-b`) | C (`member--c`) | D (`member---d`) | E (`member--e`) |
+| Week | A (`member-a`) | B (`member-b`) | C (`member-c`) | D (`member-d`) | E (`member-e`) |
 |---|---|---|---|---|---|
-| 1 | ✅ Protocol, dispatcher, architecture doc, skeleton | ⬜ No commits | ✅ Node IDs, XOR distance, k-buckets, routing table | ✅ Load collector, gossip message format | ⬜ No commits |
-| 2 | ✅ Node runtime, config, structured logging, 10-node launcher, placeholder transport and peer discovery; merge into `main` pending | ⬜ | ⬜ README updates only; no RPCs, lookup or bootstrap yet | 🟡 3-nearest-neighbour selection; `broadcast.py` and `peer_store.py` empty; no 5 s gossip loop or stale check | ⬜ |
-| 3 | ⬜ | ⬜ | ⬜ | ⬜ | ⬜ |
-| 4 | ⬜ | ⬜ | ⬜ | ⬜ | ⬜ |
+| 1 | ✅ Protocol, dispatcher, architecture doc, skeleton | ⬜ No commits | ✅ Node IDs, XOR distance, k-buckets, routing table | ✅ Load collector, gossip message format | ✅ `cloudpickle` serializer, remote execution |
+| 2 | ✅ Node runtime, config, structured logging, 10-node launcher, multicast settings | ⬜ | ✅ PING / STORE / FIND_NODE / FIND_VALUE, iterative lookup (α = 3), seed and multicast bootstrap | ✅ `GossipModule`: load to 3 nearest every 5 s, peer load store, 15 s staleness | 🟡 Process pool and task timeouts on `member-e`, not yet merged |
+| 3 | ✅ End-to-end task path (`submit.py`) with re-routing, STATUS message, integration tests incl. a worker killed mid-task and a busy peer | ⬜ | ✅ Liveness pings and dead-peer removal, bucket refresh, seed retry, task-record functions | ✅ Lowest-CPU router (RAM tie-break, skips stale), offer/accept handshake registered in `GossipModule` | 🟡 Heartbeats every 2 s and missed-beat detection on `member-e`, not yet merged |
+| 4 | ✅ `meshweaver start` / `submit` / `dashboard`, live dashboard, `pyproject.toml`, demo script, report outline; 🟡 PPT | ⬜ | ✅ 10- and 20-node join/leave tests, discovery timing (≈0.1 s), peer list for the dashboard, CI workflow | 🟡 Router tests and report section done; routing-under-load test and routing-decision log missing | 🟡 Ed25519 signing helper and tests on `member-e`; blocks unsigned tasks, so not yet merged |
 
-### Tests on each branch
+### `main` branch
 
-| Branch | Result |
+`main` (`5b103f9`, 8 Dec) holds the merged work of A, C and D.
+
+| Check | Result |
 |---|---|
-| `member-a` | ✅ 71 passed (protocol, config, logging, node runtime, 10-node mesh integration tests) |
-| `member--c` | ❌ 3 import errors: the code sits in `dht/__init__.py/node_id.py/bucket.py/` instead of `dht/`. Moved to `meshweaver/dht/`, all 25 tests pass. |
-| `member---d` | ✅ 12 passed (`collector_unit_test.py`, `protocol_unit_test.py`, `test_gossip_week1.py`) |
-| `member-b`, `member--e` | No code yet |
+| All tests (`python -m pytest`) | 279 / 279 pass |
+| `python scripts/launch_mesh.py` | 10-node mesh forms with DHT discovery and gossip load reports |
+| Task path | Tasks run on the least-loaded peer; a busy peer rejects the offer; a worker killed mid-task is re-routed |
+| C's discovery timing | 10 nodes ≈ 0.10 s, 20 nodes ≈ 0.11 s |
 
-### Commit days
+### Not in this release
 
-| Member | Days with commits | Last commit |
-|---|---|---|
-| A | 13, 21 Nov | 21 Nov |
-| B | none | none |
-| C | 11, 12, 13, 14, 15, 16, 17 Nov | 17 Nov |
-| D | 11, 12, 13, 15, 17, 21 Nov | 21 Nov |
-| E | none | none |
-| **Team** | **11–17, 21 Nov (8 days)** | |
+- **TLS and the transport's TCP channel (B):** not built. All traffic uses the
+  UDP transport in `meshweaver/transport.py`; tasks larger than one message are
+  refused before sending.
+- **Signed tasks (E):** the signing helper exists on `member-e` but is not yet
+  merged, because the current version rejects every unsigned task.
 
-**Mid Review (20–27 Nov) needs 10 commit days in the 14 days before it.**
-The team has 8 so far, with none on 18–20 Nov. A review on 22 Nov cannot reach
-10. A review on 27 Nov needs commits on at least 5 of 22–27 Nov.
+### Action items
 
-### Action items before the Mid Review
-
-- **A:** Week 2 code is done. Merge every branch into `main` (still untouched since 11 Nov) and commit daily.
-- **B:** Start the UDP ping/pong transport now; C, D and E all depend on it.
-- **C:** Move the files to `meshweaver/dht/` so the tests run; build the Kademlia RPCs as a `Module` (see `meshweaver/membership.py` for the shape) to replace the placeholder.
-- **D:** Fill `broadcast.py` and `peer_store.py` (5 s gossip loop, 15 s staleness). Reuse C's `dht.node_id` instead of a second copy in `peer_register.py`, and send load as `protocol.LoadReport`.
-- **E:** Start the `cloudpickle` serializer. No commits yet.
-- **B and E:** Reply in the team channel. Over 48 hours of silence must be reported to Infotact.
-- **Branch names:** C, D and E's branches are `member--c`, `member---d` and `member--e`, not `member-c`/`-d`/`-e` as planned. Keep them as they are so the dashboard links stay valid.
+- **A:** PPT; report conclusion; sign tasks in `submit.py` once E's helper is merged.
+- **B:** No commits since 11 Nov.
+- **D:** Routing-under-load test with real nodes; log each routing decision.
+- **E:** Only check signatures when a key is registered; add `cryptography` to the
+  requirements; set `node.busy` while a task runs; undo the `protocol.py` change;
+  timeout and heartbeat tests; report section 6. Then merge.

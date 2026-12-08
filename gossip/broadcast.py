@@ -12,6 +12,7 @@ from meshweaver.protocol import (
 from .collector import collect_system_load
 from .peer_register import get_nearest_neighbours
 from .peer_store import PeerLoadStore
+from .handshake import TaskOfferHandler
 
 
 class GossipModule(Module):
@@ -22,13 +23,34 @@ class GossipModule(Module):
     def __init__(self):
         super().__init__()
         self.peer_store = PeerLoadStore()
+        self._task_offer_handler = None
+
+    def is_busy(self):
+        """Check whether this node is currently busy."""
+
+        return bool(getattr(self.node, "busy", False))
 
     def handlers(self):
-        """Register incoming gossip message handlers."""
+        """Register incoming gossip and task-offer handlers."""
 
         return {
             MessageType.GOSSIP_LOAD: self.on_load,
+            MessageType.TASK_OFFER: self.on_task_offer,
         }
+
+    async def on_task_offer(self, msg, addr):
+        """Handle an incoming task offer."""
+
+        if self._task_offer_handler is None:
+            self._task_offer_handler = TaskOfferHandler(
+                self.node,
+                self.is_busy,
+            )
+
+        return await self._task_offer_handler.handle_offer(
+            msg,
+            addr,
+        )
 
     async def start(self):
         """Start the background gossip process."""
@@ -64,7 +86,7 @@ class GossipModule(Module):
             )
 
     async def broadcast_load(self):
-        """Send local load information to nearest connected peers."""
+        """Send local load information to nearest DHT peers."""
 
         load_info = await asyncio.to_thread(
             collect_system_load
@@ -77,21 +99,22 @@ class GossipModule(Module):
         )
 
         try:
-            membership = self.node.module("membership")
+            dht = self.node.module("dht")
 
         except KeyError:
             self.log.event(
                 "gossip.warning",
-                detail="Membership module not available",
+                detail="DHT module not available",
             )
             return
 
-        connected_peers = membership.peer_list()
+        connected_peers = dht.peer_list()
 
         nearest_peers = get_nearest_neighbours(
             self.node.node_id,
             connected_peers,
             self.node.config.gossip_fanout,
+            log=self.log,
         )
 
         sent_count = 0
@@ -128,7 +151,6 @@ class GossipModule(Module):
             free_ram_gb=report.free_ram_gb,
         )
 
-        # Gossip is one-way, so no acknowledgement is returned.
         return None
 
     def get_peer_loads(self):

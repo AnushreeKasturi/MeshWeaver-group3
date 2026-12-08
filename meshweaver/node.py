@@ -2,7 +2,7 @@
 
 A MeshWeaver node is one process that runs:
 
-    transport  ->  membership/DHT  ->  gossip  ->  scheduler  ->  tasks
+    transport  ->  DHT  ->  gossip  ->  scheduler  ->  tasks
 
 all on a single asyncio event loop. Each part is a :class:`Module`. The runtime:
 
@@ -27,11 +27,14 @@ import asyncio
 import hashlib
 import os
 import time
+from collections import OrderedDict
 from typing import Any, Awaitable, Callable, Iterable, Optional, Sequence
 
 from .config import NodeConfig, load_config, parse_address
 from .logs import NodeLogger, setup_logging
-from .protocol import Dispatcher, Handler, Message, MessageType, node_id_to_hex
+from .protocol import (
+    Dispatcher, Handler, Message, MessageType, StatusReply, node_id_to_hex,
+)
 from .transport import Address, Transport, UdpTransport
 
 NODE_ID_BITS = 160
@@ -108,6 +111,8 @@ class Node:
         self._stopped = asyncio.Event()
         self.state = "created"
         self.started_at: Optional[float] = None
+        # Tasks this node submitted, oldest first: task_id -> state dict.
+        self.tasks: "OrderedDict[str, dict]" = OrderedDict()
 
     # -- lookup -------------------------------------------------------------
 
@@ -168,6 +173,7 @@ class Node:
         try:
             host, port = await self.transport.start(self.config.host, self.config.port)
             self.log.event("module.start", module="transport", host=host, port=port)
+            self.dispatcher.register(MessageType.STATUS, self._on_status)
             for module in self.modules:
                 module.attach(self)
                 for msg_type, handler in module.handlers().items():
@@ -220,6 +226,47 @@ class Node:
     async def __aexit__(self, *exc: Any) -> None:
         await self.stop()
 
+    async def submit(self, func: Callable, *args: Any, **kwargs: Any) -> Any:
+        """Run ``func(*args, **kwargs)`` on the least-loaded peer and return its
+        result. See :mod:`meshweaver.submit` for routing, offers and re-routing."""
+        from .submit import run_task
+
+        return (await run_task(self, func, *args, **kwargs)).value
+
+    def peers(self) -> list:
+        """Known peers, from the first module that provides ``peer_list()``
+        (the DHT). Each peer has ``node_id`` (hex) and ``address``."""
+        for module in self.modules:
+            peer_list = getattr(module, "peer_list", None)
+            if callable(peer_list):
+                return list(peer_list())
+        return []
+
+    def peer_loads(self) -> dict:
+        """Fresh load reports this node holds, from the module that provides
+        ``get_peer_loads()`` (gossip): node_id -> {cpu, ram, age}."""
+        now = time.time()
+        for module in self.modules:
+            get_loads = getattr(module, "get_peer_loads", None)
+            if callable(get_loads):
+                return {node_id: {"cpu": load.cpu_usage, "ram": load.free_ram_gb,
+                                  "age": round(now - load.timestamp, 1)}
+                        for node_id, load in get_loads().items()}
+        return {}
+
+    MAX_TRACKED_TASKS = 50
+
+    def record_task(self, task_id: str, **fields: Any) -> dict:
+        """Create or update this node's record of a task it submitted."""
+        rec = self.tasks.get(task_id)
+        if rec is None:
+            rec = {"task_id": task_id, "submitted": time.time()}
+            self.tasks[task_id] = rec
+            while len(self.tasks) > self.MAX_TRACKED_TASKS:
+                self.tasks.popitem(last=False)
+        rec.update(fields, updated=time.time())
+        return rec
+
     def status(self) -> dict:
         return {
             "name": self.name,
@@ -227,8 +274,22 @@ class Node:
             "address": self.address,
             "state": self.state,
             "uptime": round(time.time() - self.started_at, 1) if self.started_at else 0.0,
+            "peers": len(self.peers()),
             "modules": {m.name: m.status() for m in self.modules},
+            "pid": os.getpid(),
+            "peer_list": [{"node_id": p.node_id, "host": p.address[0], "port": p.address[1]}
+                          for p in self.peers()],
+            "loads": self.peer_loads(),
+            "tasks": list(self.tasks.values())[-20:],
         }
+
+    def _on_status(self, msg: Message, addr: Address) -> Message:
+        st = self.status()
+        return msg.reply(MessageType.STATUS_REPLY, self.id_hex, StatusReply(
+            name=st["name"], node_id=st["id"], state=st["state"],
+            uptime=st["uptime"], peers=st["peers"], modules=st["modules"],
+            pid=st["pid"], peer_list=st["peer_list"], loads=st["loads"],
+            tasks=st["tasks"]))
 
 
 def _default_transport(node: Node) -> Transport:
@@ -240,13 +301,15 @@ def _default_transport(node: Node) -> Transport:
 def default_modules(config: NodeConfig) -> list[Module]:
     """The modules a node runs, in start order.
 
-    Teammates' modules are added here as their branches are merged:
-    DHT (C) replaces Membership, then gossip and scheduler (D), then tasks (E).
+    DHT (member C) first, so peers exist before gossip (member D) needs them,
+    then tasks (member E), which runs incoming TASK_SUBMIT requests.
     """
-    from .membership import Membership
+    from gossip import GossipModule
+
+    from .dht.node import DHT
     from .tasks import Tasks
 
-    return [Membership(), Tasks()]
+    return [DHT(), GossipModule(), Tasks()]
 
 
 # ---------------------------------------------------------------------------
