@@ -32,7 +32,7 @@ A task passes through every module:
 1. **Tasks (E)** packages a Python function and its arguments with `cloudpickle`.
 2. **Scheduler (D)** picks the target node from the gossip load table, skipping
    busy and stale peers, and checks with an offer/accept handshake.
-3. **Transport (B)** carries the task over UDP/TCP (TLS in Week 4) to a peer
+3. **Transport** carries the task over UDP to a peer
    that the **DHT (C)** discovered.
 4. **Tasks (E)** runs it in a process pool on the remote node and sends
    heartbeats every 2 s, then the result.
@@ -204,7 +204,7 @@ async def on_load(msg, addr):
 | Review | Window | What is checked | Demo |
 |---|---|---|---|
 | **Mid Review** | 20–27 Nov 2026 | Week 1 + Week 2 | 10-node launcher forming the mesh · two nodes pinging · every node found the others · live load tables · Monte Carlo π running remotely |
-| **Final Review** | 5–10 Dec 2026 | Week 3 + Week 4 | Dashboard while nodes are killed and tasks re-route · encrypted connection and rejected unsigned request · task skipping a busy node |
+| **Final Review** | 5–10 Dec 2026 | Week 3 + Week 4 | Dashboard while nodes are killed and tasks re-route · task skipping a busy node · DHT discovery timing (TLS and signed tasks: see [Not in this release](#not-in-this-release)) |
 
 Scoring weight: implementation 40% · GitHub commit discipline 30% · code
 quality and documentation 20% · team collaboration 10%. Each review also has a
@@ -240,53 +240,39 @@ Commit small, working pieces every day.
 
 ## Progress
 
-_Last checked: 1 Dec 2026 (Week 4). ✅ done · 🟡 partial · ⬜ not started_
+_Last checked: 8 Dec 2026 (Final Review week). ✅ done · 🟡 partial · ⬜ not started_
 
 | Week | A (`member-a`) | B (`member-b`) | C (`member-c`) | D (`member-d`) | E (`member-e`) |
 |---|---|---|---|---|---|
-| 1 | ✅ Protocol, dispatcher, architecture doc, skeleton | ⬜ No commits | ✅ Node IDs, XOR distance, k-buckets, routing table | ✅ Load collector, gossip message format | ⬜ No commits |
-| 2 | ✅ Node runtime, config, structured logging, 10-node launcher, multicast settings, branches merged into `main` | ⬜ | ✅ PING / STORE / FIND_NODE / FIND_VALUE, iterative lookup (α = 3), seed bootstrap; multicast bootstrap in progress | ✅ `GossipModule`: load to 3 nearest every 5 s, peer load store, 15 s staleness | ⬜ |
-| 3 | ✅ End-to-end task path (`submit.py`), DHT + gossip + tasks wired in, integration tests incl. a worker killed mid-task | ⬜ | 🟡 Seed retry; dead-peer removal, bucket refresh and task records not wired yet | 🟡 Router and offer handshake written; handshake not yet a module | 🟡 Serializer, executor, `Tasks` module; no process pool, timeouts or heartbeats yet |
-| 4 | ✅ `meshweaver start` / `submit` / `dashboard`, live dashboard, `pyproject.toml`, demo script, report outline | ⬜ | ⬜ | ⬜ | ⬜ |
+| 1 | ✅ Protocol, dispatcher, architecture doc, skeleton | ⬜ No commits | ✅ Node IDs, XOR distance, k-buckets, routing table | ✅ Load collector, gossip message format | ✅ `cloudpickle` serializer, remote execution |
+| 2 | ✅ Node runtime, config, structured logging, 10-node launcher, multicast settings | ⬜ | ✅ PING / STORE / FIND_NODE / FIND_VALUE, iterative lookup (α = 3), seed and multicast bootstrap | ✅ `GossipModule`: load to 3 nearest every 5 s, peer load store, 15 s staleness | 🟡 Process pool and task timeouts on `member-e`, not yet merged |
+| 3 | ✅ End-to-end task path (`submit.py`) with re-routing, STATUS message, integration tests incl. a worker killed mid-task and a busy peer | ⬜ | ✅ Liveness pings and dead-peer removal, bucket refresh, seed retry, task-record functions | ✅ Lowest-CPU router (RAM tie-break, skips stale), offer/accept handshake registered in `GossipModule` | 🟡 Heartbeats every 2 s and missed-beat detection on `member-e`, not yet merged |
+| 4 | ✅ `meshweaver start` / `submit` / `dashboard`, live dashboard, `pyproject.toml`, demo script, report outline; 🟡 PPT | ⬜ | ✅ 10- and 20-node join/leave tests, discovery timing (≈0.1 s), peer list for the dashboard, CI workflow | 🟡 Router tests and report section done; routing-under-load test and routing-decision log missing | 🟡 Ed25519 signing helper and tests on `member-e`; blocks unsigned tasks, so not yet merged |
 
 ### `main` branch
 
-`main` holds `member-a`, `member--c` and `member---d`, merged on 25 Nov (`8b67315`).
+`main` (`5b103f9`, 8 Dec) holds the merged work of A, C and D.
 
 | Check | Result |
 |---|---|
-| All tests (`python -m pytest`) | 144 / 145 pass. The failure is `tests/testcase_node.py::test_find_node_handler`: the test reads `FindNodeReply.peers` as objects instead of calling `.peer_infos()`. |
-| `python scripts/launch_mesh.py` | Mesh formed in 2.0 s: every node knows all 9 others |
-| C's DHT in a live 10-node mesh | Every node finds all 9 others |
-| D's gossip in a live 10-node mesh | 30 load reports delivered (10 nodes × 3); a stopped node's load expires everywhere |
+| All tests (`python -m pytest`) | 279 / 279 pass |
+| `python scripts/launch_mesh.py` | 10-node mesh forms with DHT discovery and gossip load reports |
+| Task path | Tasks run on the least-loaded peer; a busy peer rejects the offer; a worker killed mid-task is re-routed |
+| C's discovery timing | 10 nodes ≈ 0.10 s, 20 nodes ≈ 0.11 s |
 
-**28 Nov:** C's and D's latest work is merged into `main` (151/151 tests).
-On `member-a`, nodes now run C's `DHT` and D's `GossipModule` by default
-instead of the placeholder, and the launcher shows both:
-`python scripts/launch_mesh.py` (seed) and `--multicast` (no seeds) each form
-a 10-node mesh in about 2 s with gossip load reports flowing.
+### Not in this release
 
-### Commit days
-
-| Member | Days with commits (Nov) | Last commit |
-|---|---|---|
-| A | 13, 21, 22, 25 | 25 Nov |
-| B | none | none |
-| C | 11–17, 21–24 | 24 Nov |
-| D | 11, 12, 13, 15, 17, 21–24 | 24 Nov |
-| E | none | none |
-| **Team** | **11–17, 21–25 (12 days)** | |
-
-**Mid Review (20–27 Nov) needs 10 commit days in the 14 days before it.**
-A review on 25 or 26 Nov already meets it. For a review on 27 Nov the window is
-14–27 Nov, which has 9 days so far, so at least one commit is needed on 26 or 27 Nov.
-The Final Review needs a commit **every day** for the 20 days before it.
+- **TLS and the transport's TCP channel (B):** not built. All traffic uses the
+  UDP transport in `meshweaver/transport.py`; tasks larger than one message are
+  refused before sending.
+- **Signed tasks (E):** the signing helper exists on `member-e` but is not yet
+  merged, because the current version rejects every unsigned task.
 
 ### Action items
 
-- **A:** Wire C's DHT and D's gossip into `default_modules()`; start the Week 3 end-to-end task path and integration tests.
-- **B:** No commits. The transport in `meshweaver/transport.py` is a placeholder until `net/` lands.
-- **C:** Fix `test_find_node_handler` (use `.peer_infos()`); finish multicast bootstrap using the `multicast_*` settings in `NodeConfig`; Week 3 bucket refresh, dead-peer removal and task records.
-- **D:** Week 3 router (lowest CPU, RAM tie-break, skip stale) and offer/accept handshake in `meshweaver/scheduler/`.
-- **E:** No commits. Task execution blocks the Week 3 end-to-end path.
-- **B and E:** Over 48 hours without a reply must be reported to Infotact with screenshots, and their work reassigned to active members.
+- **A:** PPT; report conclusion; sign tasks in `submit.py` once E's helper is merged.
+- **B:** No commits since 11 Nov.
+- **D:** Routing-under-load test with real nodes; log each routing decision.
+- **E:** Only check signatures when a key is registered; add `cryptography` to the
+  requirements; set `node.busy` while a task runs; undo the `protocol.py` change;
+  timeout and heartbeat tests; report section 6. Then merge.
