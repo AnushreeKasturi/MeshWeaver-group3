@@ -10,6 +10,7 @@ import os
 import subprocess
 import sys
 import time
+from unittest.mock import Mock
 from pathlib import Path
 
 import pytest
@@ -118,17 +119,44 @@ def test_task_that_raises_is_reported_and_not_rerouted():
     asyncio.run(go())
 
 
+
 def test_routes_to_lowest_cpu_peer_with_ram_as_tie_breaker():
     async def go():
         # Slow gossip so the loads set below are not overwritten mid-test.
         nodes = await start_mesh(4, gossip_interval=30.0, stale_after=60.0)
         me, a, b, c = nodes
+
         try:
             set_load(me, a, cpu=80.0, ram=8.0)
             set_load(me, b, cpu=10.0, ram=1.0)
-            set_load(me, c, cpu=10.0, ram=4.0)   # same CPU as b, more free RAM
+            set_load(me, c, cpu=10.0, ram=4.0)
+
+            # Capture routing log events.
+            me.log.event = Mock(wraps=me.log.event)
+
             out = await run_task(me, abs, -5)
-            assert out.value == 5 and out.node_id == c.id_hex
+
+            # Verify task result and selected peer.
+            assert out.value == 5
+            assert out.node_id == c.id_hex
+
+            # Verify the task.route event.
+            route_events = [
+                call for call in me.log.event.call_args_list
+                if call.args and call.args[0] == "task.route"
+            ]
+
+            assert len(route_events) == 1
+
+            event = route_events[0]
+            assert event.kwargs["peer"] == c.id_hex
+            assert event.kwargs["cpu"] == 10.0
+            assert event.kwargs["ram"] == 4.0
+            assert event.kwargs["reason"] == (
+                "lowest_cpu_then_highest_free_ram"
+            )
+            assert event.kwargs["candidate_pool"] == "idle"
+
         finally:
             await stop_all(nodes)
 

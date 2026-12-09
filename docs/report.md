@@ -205,22 +205,27 @@ The router provides load-aware peer selection for the task submission flow, whil
 
 ### 5.4 How it was tested
 
-The Member D module was tested using unit tests for load collection, peer registration, peer load storage, gossip broadcasting, message handling, task handshake and routing.
+The Member D module was tested using unit and integration tests for load collection, peer registration, peer load storage, gossip broadcasting, message handling, task handshake and routing.
 
 The routing tests covered:
 - Selecting the peer with the lowest CPU usage.
 - Selecting the peer with the highest free RAM when CPU usage is equal.
-- Ignoring stale peer records.
-- Handling invalid CPU and RAM values.
-- Handling empty peer lists and empty peer stores.
+- Ignoring stale or invalid peer load records.
+- Handling empty peer lists and peer stores.
 - Selecting peers from `PeerLoadStore`.
-- Handling stale `PeerLoad` records.
+- Rejecting task offers when a peer is busy.
+- Logging routing decisions, including the selected peer, CPU usage, free RAM and selection reason.
+- Routing new tasks to an idle worker when other workers are marked busy in a real four-node mesh.
 
-The team lead also tested the Member D branch merged with `main` and confirmed that all tests passed.
+The routing-under-load integration test uses four real nodes and live gossip load reports. It simulates two busy workers by setting their `busy` flags in the test, then verifies that their task offers are rejected and the task is routed to the remaining idle worker. The busy flags are reset after the test.
+
+This busy-state simulation is temporary. The test remains independent of the task-execution module until Member E's process-pool implementation sets the busy flag during actual task execution.
+
+The combined integration and routing test suite passed all 21 tests.
 
 ### 5.5 What could be improved
 
-Future improvements include testing load-aware routing under heavier concurrent task submissions, improving routing decisions with additional resource information, and further validating task reassignment when a selected peer becomes unavailable.
+Future improvements include testing routing across larger meshes, incorporating additional resource metrics into routing decisions, improving load balancing during high task submission rates, and further validating task reassignment when a selected peer becomes unavailable.
 
 ## 6. Task serialization and execution (Member E: Lakshmi Amudalapalli)
 
