@@ -10,8 +10,8 @@ import os
 import subprocess
 import sys
 import time
-from unittest.mock import Mock
 from pathlib import Path
+from unittest.mock import Mock
 
 import pytest
 
@@ -117,7 +117,6 @@ def test_task_that_raises_is_reported_and_not_rerouted():
             await stop_all(nodes)
 
     asyncio.run(go())
-
 
 
 def test_routes_to_lowest_cpu_peer_with_ram_as_tie_breaker():

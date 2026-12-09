@@ -96,18 +96,18 @@ def _choose_peer(node: "Node", exclude: set[str]) -> Optional[tuple[str, Address
     idle = [c for c in candidates if c.node_id not in busy]
     best = select_best_peer(idle or candidates, stale_after=node.config.stale_after)
     if best is None:
-       return None
-
+        return None
+    # Log which peer was picked and why.
     node.log.event(
-      "task.route",
-       peer=best.node_id,
-       cpu=best.cpu_usage,
-       ram=best.free_ram_gb,
-       reason="lowest_cpu_then_highest_free_ram",
-       candidate_pool="idle" if idle else "all",
+        "task.route",
+        peer=best.node_id,
+        cpu=best.cpu_usage,
+        ram=best.free_ram_gb,
+        reason="lowest_cpu_then_highest_free_ram",
+        candidate_pool="idle" if idle else "all",
     )
-
     return best.node_id, addresses[best.node_id]
+
 
 async def _offer(node: "Node", task_id: str, addr: Address) -> tuple[bool, str]:
     """Run the offer/accept handshake. Returns (accepted, reason)."""
