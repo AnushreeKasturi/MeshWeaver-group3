@@ -103,7 +103,9 @@ async def multicast_discovery(dht):
 
         sock.setsockopt(socket.IPPROTO_IP, socket.IP_MULTICAST_TTL, 1)
         sock.setsockopt(socket.IPPROTO_IP, socket.IP_MULTICAST_LOOP, 1)
-        sock.setblocking(False)
+
+        # Use a blocking socket with a short timeout for Windows compatibility.
+        sock.settimeout(0.2)
 
         dht._multicast_socket = sock
 
@@ -139,18 +141,20 @@ async def multicast_discovery(dht):
             now = loop.time()
 
             if now >= next_announcement:
-                await loop.sock_sendto(sock, message, destination)
+                sock.sendto(message, destination)
                 next_announcement = loop.time() + interval
 
-            timeout = max(0.1, next_announcement - loop.time())
-
             try:
-                data, _sender_address = await asyncio.wait_for(
-                    loop.sock_recvfrom(sock, 4096),
-                    timeout=timeout,
+                data, _sender_address = await asyncio.to_thread(
+                    sock.recvfrom,
+                    4096,
                 )
-            except asyncio.TimeoutError:
+            except socket.timeout:
                 continue
+            except OSError:
+                if getattr(dht, "_multicast_socket", None) is not sock:
+                    break
+                raise
 
             try:
                 announcement = json.loads(data.decode("utf-8"))

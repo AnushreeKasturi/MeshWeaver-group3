@@ -78,6 +78,11 @@ class NodeConfig:
     task_timeout: float = 60.0
     task_max_attempts: int = 3            # peers to try before giving up on a task
 
+    # Security (member E)
+    security_enabled: bool = False
+    private_key_path: Optional[str] = None
+    trusted_public_keys: dict = field(default_factory=dict)
+
     # Runtime and logging (member A)
     shutdown_timeout: float = 5.0        # seconds to wait for modules to stop
     log_level: str = "INFO"
@@ -114,6 +119,9 @@ class NodeConfig:
                              "(IPv4 multicast is 224.0.0.0-239.255.255.255)")
         if self.log_level.upper() not in {"DEBUG", "INFO", "WARNING", "ERROR"}:
             raise ValueError(f"unknown log level {self.log_level!r}")
+
+        if not isinstance(self.trusted_public_keys, dict):
+            raise ValueError("trusted_public_keys must be a dictionary")
 
     @property
     def address(self) -> Address:
